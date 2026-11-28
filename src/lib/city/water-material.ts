@@ -256,11 +256,17 @@ export function createExportWaterMaterial(): THREE.MeshStandardMaterial {
       data[i + 3] = 255;
     }
   }
-  const tex = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
+  // CanvasTexture (no DataTexture): GLTFExporter dibuja el mapa de normales con drawImage()
+  // y un DataTexture no es una imagen dibujable → «Failed to execute 'drawImage'».
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = N;
+  cv.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(data.buffer), N, N), 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
+  tex.colorSpace = THREE.NoColorSpace; // es un mapa de normales: datos, no color
   tex.needsUpdate = true;
   tex.name = "water-normal";
   const m = new THREE.MeshStandardMaterial({

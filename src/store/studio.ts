@@ -9,10 +9,10 @@ import type { BBox, CityData, CityStats, PlaceHit, StudioStatus } from "@/lib/ci
 import { searchPlaces, fetchCity } from "@/lib/city/fetch-city";
 import { getCityAssets } from "@/lib/city/prefetch";
 import { fetchCityTiled } from "@/lib/city/tiles";
-import { enrichBuildingsWithAI } from "@/lib/city/ai-enrich";
+import { createTileAiEnricher } from "@/lib/city/ai-enrich";
 import { fetchLandLayersFn } from "@/lib/city/fetch-overture";
 import { attachLandData } from "@/lib/city/land-data";
-import { enrichFacadeColorsFromStreet, prefetchStreetList } from "@/lib/city/street-enrich";
+import { createTileStreetEnricher, prefetchStreetList } from "@/lib/city/street-enrich";
 import { loadFacadeNet } from "@/lib/city/facade-net";
 import { loadBuildingNet } from "@/lib/city/building-net";
 import { toast } from "sonner";
@@ -239,6 +239,41 @@ export const useStudio = create<StudioState>((set, get) => ({
       if (get().streetColors) void loadFacadeNet();
       if (get().aiBuildings) void loadBuildingNet();
 
+      // Calienta los chunks pesados del visor (three, escena, export) mientras se espera a la red:
+      // así no se descargan/parsean DESPUÉS de tener los datos (antes costaba ~1-2 s sin registrar).
+      void Promise.all([
+        import("three"),
+        import("three/addons/controls/OrbitControls.js"),
+        import("@/lib/city/build-scene"),
+        import("@/lib/city/export-glb"),
+      ]).catch(() => {});
+
+      // IA y fotos de calle en PIPELINE: cada tesela se analiza en cuanto llega del servidor, mientras
+      // las demás siguen en vuelo. Al final solo queda la «cola»: top-up de edificios no cubiertos.
+      const wantAI = get().aiBuildings;
+      const wantStreet = get().streetColors;
+      const aiP = wantAI
+        ? (async () => {
+            try {
+              const st = get();
+              const sat = await getCityAssets(box, {
+                satellite: true,
+                hdSatellite: st.satellite && st.realistic.hdSatellite,
+                flatTerrain: false,
+              }).sat;
+              if (!sat) {
+                toast.warning("IA propia: no se pudo descargar la imagen aérea. Se usan los datos estándar.");
+                return null;
+              }
+              return createTileAiEnricher(sat);
+            } catch (e) {
+              console.warn("[generate] IA de edificios no pudo arrancar", e);
+              return null;
+            }
+          })()
+        : null;
+      const streetE = wantStreet && streetListP ? createTileStreetEnricher(streetListP) : null;
+
       // Una sola petición: el servidor consulta edificios, calles y agua en paralelo.
       set({ progress: 8, progressLabel: "Loading buildings…" });
       const { width, depth } = bboxSizeMeters(box);
@@ -254,6 +289,12 @@ export const useStudio = create<StudioState>((set, get) => ({
             progressLabel: `Loading city tiles ${done}/${total}…`,
           }),
         6,
+        {
+          onTile: (part, { total }) => {
+            streetE?.addTile(part, total);
+            void aiP?.then((e) => e?.addTile(part, total));
+          },
+        },
       ));
       const overtureBuildings = data?.buildings?.length ?? 0;
       dlog.info(`Overture: ${overtureBuildings} edificios, extent ${JSON.stringify(data?.extent)}`);
@@ -281,33 +322,17 @@ export const useStudio = create<StudioState>((set, get) => ({
       if (!data || !data.extent) {
         throw new Error("No map data returned for this area.");
       }
-      // Agua/árboles (ya descargados en paralelo), fotos de calle e IA de edificios corren A LA VEZ.
-      // Son independientes: la calle solo escribe fachada/material de calle; la IA, altura/techo,
-      // y nunca pisa un material que ya viene de la calle.
+      // Agua/árboles (ya descargados en paralelo) + la COLA de la calle y la IA (lo que no se pudo
+      // hacer mientras llegaban las teselas). Son independientes entre sí.
       const landDone = landP.then((land) => {
         if (land) attachLandData(data, land);
       });
-      let streetFrac = 0, aiFrac = 0;
-      const report = () =>
-        set({
-          progress: 40 + Math.round(((streetFrac + aiFrac) / 2) * 5),
-          progressLabel: `Fotos de calle y IA… ${Math.round(((streetFrac + aiFrac) / 2) * 100)}%`,
-        });
       set({ progress: 40, progressLabel: "Fotos de calle y IA de edificios…" });
 
       const streetTask = async () => {
-        if (!get().streetColors) return;
+        if (!streetE) return;
         try {
-          const res = await timedAsync("Fotos de calle (colores de fachada)", () =>
-            enrichFacadeColorsFromStreet(
-              data,
-              (done, total) => {
-                streetFrac = done / Math.max(1, total);
-                report();
-              },
-              streetListP,
-            ),
-          );
+          const res = await timedAsync("Fotos de calle: cola final (tras la última tesela)", () => streetE.finish(data));
           dlog.info(`Fotos de calle: ${JSON.stringify(res)}`);
           if (res.notConfigured) {
             toast.warning("Fotos de calle no configuradas: define MAPILLARY_TOKEN en el servidor. Se usan los colores estándar.");
@@ -317,53 +342,37 @@ export const useStudio = create<StudioState>((set, get) => ({
         } catch (e) {
           console.warn("[generate] fotos de calle fallaron", e);
         } finally {
-          streetFrac = 1;
-          report();
+          set({ progress: 43 });
         }
       };
 
       const aiTask = async () => {
-        if (!get().aiBuildings) return;
+        if (!aiP) return;
         try {
-          const st = get();
-          const sat = await getCityAssets(box, {
-            satellite: true,
-            hdSatellite: st.satellite && st.realistic.hdSatellite,
-            flatTerrain: false,
-          }).sat;
-          if (!sat) {
-            toast.warning("IA propia: no se pudo descargar la imagen aérea. Se usan los datos estándar.");
-          } else {
-            const res = await timedAsync("IA de edificios", () =>
-              enrichBuildingsWithAI(data, sat, {
-                onProgress: (done, total) => {
-                  aiFrac = done / Math.max(1, total);
-                  report();
-                },
-              }),
-            );
-            dlog.info(`IA de edificios: ${JSON.stringify(res)}`);
-            if (res.noModel) {
-              toast.warning("IA propia: no hay modelo en /models (building-net.onnx). Entrénalo con ml/ y cópialo. Se usan los datos estándar.");
-            } else if (res.warning) {
-              toast.warning(`IA propia: ${res.warning}`);
-            }
+          const enricher = await aiP;
+          if (!enricher) return;
+          const res = await timedAsync("IA de edificios: cola final (tras la última tesela)", () => enricher.finish(data));
+          dlog.info(`IA de edificios: ${JSON.stringify(res)}`);
+          if (res.noModel) {
+            toast.warning("IA propia: no hay modelo en /models (building-net.onnx). Entrénalo con ml/ y cópialo. Se usan los datos estándar.");
+          } else if (res.warning) {
+            toast.warning(`IA propia: ${res.warning}`);
           }
         } catch (e) {
           console.warn("[generate] IA de edificios falló", e);
           toast.warning("IA propia falló; se usan los datos estándar.");
         } finally {
-          aiFrac = 1;
-          report();
+          set({ progress: 45 });
         }
       };
 
-      await timedAsync("Capas de terreno + fotos de calle + IA (en paralelo)", () => Promise.all([landDone, streetTask(), aiTask()]));
+      await timedAsync("Cola final: terreno + calle + IA (en paralelo)", () => Promise.all([landDone, streetTask(), aiTask()]));
       dlog.info(
         `Datos listos: ${data.buildings.length} edificios, ${data.roads?.length ?? 0} vías ` +
           `(${data.roads?.filter((r) => r.bridge).length ?? 0} puente, ${data.roads?.filter((r) => r.tunnel).length ?? 0} túnel), ` +
           `${data.water?.length ?? 0} aguas, ${data.osmTrees?.length ?? 0} árboles OSM`,
       );
+      dlog.stage("→ datos entregados al visor (empieza la escena 3D)");
       set({
         city: data,
         status: "meshing",

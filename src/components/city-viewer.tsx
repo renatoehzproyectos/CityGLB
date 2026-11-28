@@ -14,6 +14,7 @@ import {
 import { VehicleHud } from "@/components/vehicle-hud";
 import { cn } from "@/lib/utils";
 import { useStudio } from "@/store/studio";
+import { dlog } from "@/lib/debug-log";
 
 type Layers = {
   buildings: boolean;
@@ -128,12 +129,14 @@ export function CityViewer({
     let cleanup = () => {};
 
     (async () => {
+      dlog.stage("[visor] arranca: cargando three/escena");
       const THREE = await import("three");
       const { OrbitControls } = await import("three/addons/controls/OrbitControls.js");
       const { buildCityMeshes, disposeCityMeshes } = await import("@/lib/city/build-scene");
       const { exportGroupToGlb, downloadBuffer } = await import("@/lib/city/export-glb");
       if (dead || !hostRef.current) return;
 
+      dlog.stage("[visor] módulos listos");
       await new Promise((r) => setTimeout(r, 50));
       if (dead || !hostRef.current) return;
 

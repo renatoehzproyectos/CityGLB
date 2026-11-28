@@ -4,6 +4,7 @@
  * Salida: altura (media y log-varianza de log(m)), forma de techo y material de fachada.
  */
 import { FACADE_MATERIALS, ROOF_SHAPES } from "./ai-schema";
+import { createOrtModel, runOrtModel, type OrtModel } from "./ort-session";
 import { ringArea } from "./geo";
 import type { BuildingFeature, CityData } from "./types";
 
@@ -20,8 +21,7 @@ export type Prediction = {
   material: { cls: (typeof FACADE_MATERIALS)[number]; p: number };
 };
 
-type Ort = typeof import("onnxruntime-web");
-type Loaded = { ort: Ort; session: import("onnxruntime-web").InferenceSession; meta: Meta };
+type Loaded = { model: OrtModel; meta: Meta };
 let loading: Promise<Loaded | null> | null = null;
 
 /** null si el modelo no está desplegado (o no es compatible). Se carga una sola vez. */
@@ -42,8 +42,8 @@ export function loadBuildingNet(): Promise<Loaded | null> {
         return null;
       }
       const ort = await import("onnxruntime-web");
-      const session = await ort.InferenceSession.create(MODEL_URL, { executionProviders: ["wasm"] });
-      return { ort, session, meta };
+      const model = await createOrtModel(ort, MODEL_URL, "building-net");
+      return { model, meta };
     } catch (e) {
       console.warn("[building-net] no se pudo cargar el modelo", e);
       return null;
@@ -121,7 +121,7 @@ export async function predictBuildings(
 ): Promise<Map<number, Prediction> | null> {
   const loaded = await loadBuildingNet();
   if (!loaded) return null;
-  const { ort, session, meta } = loaded;
+  const { model, meta } = loaded;
   const S = meta.input_size;
   const result = new Map<number, Prediction>();
   const BATCH = 32;
@@ -129,9 +129,8 @@ export async function predictBuildings(
   for (let i = 0; i < indices.length; i += BATCH) {
     const slice = indices.slice(i, i + BATCH);
     const feats = slice.map((k) => data.buildings[k]);
-    const input = new ort.Tensor("float32", buildBatch(sat, data, feats, S, meta.window_m), [slice.length, 4, S, S]);
-    const out = await session.run({ input });
-    input.dispose();
+    const raw = buildBatch(sat, data, feats, S, meta.window_m);
+    const out = await runOrtModel(model, () => ({ input: new model.ort.Tensor("float32", raw, [slice.length, 4, S, S]) }), "building-net");
     const h = out.height.data as Float32Array;
     const r = out.roof.data as Float32Array;
     const m = out.material.data as Float32Array;

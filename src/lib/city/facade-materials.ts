@@ -228,14 +228,18 @@ function textures(kind: FacadeMaterial) {
 export function createFacadeMaterial(kind: FacadeMaterial): THREE.MeshStandardMaterial {
   const spec = SPECS[kind];
   const t = textures(kind);
-  return new THREE.MeshStandardMaterial({
+  const params: THREE.MeshStandardMaterialParameters = {
     vertexColors: true,
     color: 0xffffff,
     map: t.map,
-    bumpMap: t.bump ?? undefined,
-    bumpScale: spec.bump,
     roughness: spec.roughness,
     metalness: spec.metalness,
     flatShading: true,
-  });
+  };
+  // Sin textura de relieve NO se pasa la clave (three avisa si bumpMap llega como undefined).
+  if (t.bump) {
+    params.bumpMap = t.bump;
+    params.bumpScale = spec.bump;
+  }
+  return new THREE.MeshStandardMaterial(params);
 }

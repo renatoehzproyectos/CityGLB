@@ -3,12 +3,13 @@
  * Entrada: recorte 112×112 de una foto de calle, [N,3,S,S] en 0..1. Salida: logits de material.
  */
 import { FACADE_MATERIALS } from "./ai-schema";
+import { createOrtModel, runOrtModel, type OrtModel } from "./ort-session";
 
 const MODEL_URL = "/models/facade-net.onnx";
 const META_URL = "/models/facade-net.json";
 
 type Meta = { version: number; input_size: number; materials: string[] };
-type Loaded = { ort: typeof import("onnxruntime-web"); session: import("onnxruntime-web").InferenceSession; size: number };
+type Loaded = { model: OrtModel; size: number };
 let loading: Promise<Loaded | null> | null = null;
 
 /** null si el modelo no está desplegado (la app sigue solo con el color). */
@@ -28,8 +29,8 @@ export function loadFacadeNet(): Promise<Loaded | null> {
         return null;
       }
       const ort = await import("onnxruntime-web");
-      const session = await ort.InferenceSession.create(MODEL_URL, { executionProviders: ["wasm"] });
-      return { ort, session, size: meta.input_size };
+      const model = await createOrtModel(ort, MODEL_URL, "facade-net");
+      return { model, size: meta.input_size };
     } catch (e) {
       console.warn("[facade-net] no se pudo cargar el modelo", e);
       return null;
@@ -134,9 +135,7 @@ export async function predictFacadeMaterials(
   count: number,
 ): Promise<MaterialPrediction[]> {
   const S = net.size;
-  const t = new net.ort.Tensor("float32", input, [count, 3, S, S]);
-  const out = await net.session.run({ input: t });
-  t.dispose();
+  const out = await runOrtModel(net.model, () => ({ input: new net.model.ort.Tensor("float32", input, [count, 3, S, S]) }), "facade-net");
   const logits = out.material.data as Float32Array;
   const K = FACADE_MATERIALS.length;
   const res: MaterialPrediction[] = [];
