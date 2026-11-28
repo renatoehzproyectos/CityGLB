@@ -71,21 +71,39 @@ export function buildRoadIndex(roads: RoadFeature[]): RoadIndex {
   };
 }
 
+/** ¿El punto está libre de toda vía (con el margen indicado, medido desde el borde)? */
+export function isFreeOfRoads(idx: RoadIndex, x: number, z: number, margin: number): boolean {
+  const n = idx.nearest(x, z, margin);
+  return !n || n.dist >= n.half + margin - 1e-3;
+}
+
 /**
  * Empuja un punto fuera de las vías: lo deja justo al borde (semiancho + margen), nunca encima.
- * Devuelve la nueva posición, o la misma si ya estaba libre.
+ * Si al apartarse de una vía cae sobre otra (cruces, calles paralelas), prueba posiciones cercanas en espiral.
+ * Devuelve la nueva posición, o null si no hay ningún lugar libre cerca (el árbol debe descartarse).
  */
-export function pushOffRoads(idx: RoadIndex, x: number, z: number, margin: number, iterations = 4): [number, number] {
+export function pushOffRoads(idx: RoadIndex, x: number, z: number, margin: number, iterations = 6): [number, number] | null {
+  const x0 = x, z0 = z;
   for (let it = 0; it < iterations; it++) {
     const n = idx.nearest(x, z, margin);
     if (!n) return [x, z];
     const need = n.half + margin;
-    if (n.dist >= need) return [x, z];
+    if (n.dist >= need - 1e-3) return [x, z];
     let dx = x - n.px, dz = z - n.pz;
     let len = Math.hypot(dx, dz);
     if (len < 1e-6) { dx = n.nx; dz = n.nz; len = 1; } // justo sobre el eje: sale por la perpendicular
     x = n.px + (dx / len) * (need + 0.05);
     z = n.pz + (dz / len) * (need + 0.05);
   }
-  return [x, z];
+  if (isFreeOfRoads(idx, x, z, margin)) return [x, z];
+  // búsqueda en espiral alrededor de la posición original
+  let best: [number, number] | null = null, bd = Infinity;
+  for (let r = 1; r <= 14; r += 1) {
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2, cx = x0 + Math.cos(a) * r, cz = z0 + Math.sin(a) * r;
+      if (isFreeOfRoads(idx, cx, cz, margin) && r < bd) { bd = r; best = [cx, cz]; }
+    }
+    if (best) return best;
+  }
+  return null;
 }

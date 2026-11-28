@@ -8,6 +8,7 @@
  */
 import * as THREE from "three";
 import type { RoadProfile } from "./flatten";
+import { applySlopeBlend } from "./terrain-material";
 
 export type RibbonResult = {
   group: THREE.Group;
@@ -104,6 +105,7 @@ export function buildRibbons(
   // el sentido de giro de los triángulos también varía: material de doble cara
   const mat = (terrainMat as THREE.MeshStandardMaterial).clone();
   mat.side = THREE.DoubleSide;
+  applySlopeBlend(mat);
   // la textura se asigna al material del terreno de forma asíncrona: se sincroniza en cada render
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = "roads";

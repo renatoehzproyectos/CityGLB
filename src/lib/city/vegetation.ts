@@ -272,7 +272,9 @@ export function analyzeVegetation(
     const moved: Tree[] = [];
     for (const t of trees) {
       const margin = 0.6 + Math.min(t.r, 3) * 0.45 + hashN(t.x * 0.9, t.z * 1.1) * 1.2; // holgura variable: no forma una línea recta
-      const [nx, nz] = pushOffRoads(idx, t.x, t.z, margin);
+      const pushed = pushOffRoads(idx, t.x, t.z, margin);
+      if (!pushed) continue; // sin lugar libre junto a las calles: se descarta
+      const [nx, nz] = pushed;
       if (nx !== t.x || nz !== t.z) {
         // si al moverlo cae dentro de un edificio/agua o fuera del mapa, se descarta en vez de ponerlo mal
         const ix = Math.floor(px(nx)), iz = Math.floor(pz(nz));

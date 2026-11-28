@@ -1,3 +1,4 @@
+import { dlog, startSession, timedAsync } from "@/lib/debug-log";
 import { create } from "zustand";
 import { fetchOvertureLayerFn } from "@/lib/city/fetch-overture";
 import { bboxFromCenter, bboxSizeMeters, formatSpan, normalizeBBox, validateBBox } from "@/lib/city/geo";
@@ -185,6 +186,19 @@ export const useStudio = create<StudioState>((set, get) => ({
       set({ status: "error", error: err, progress: 0, progressLabel: "" });
       return;
     }
+    {
+      const st0 = get();
+      startSession({
+        placeName,
+        bbox: box,
+        boxSizeM: st0.boxSizeM,
+        layers: st0.layers,
+        satellite: st0.satellite,
+        streetColors: st0.streetColors,
+        aiBuildings: st0.aiBuildings,
+        realistic: st0.realistic,
+      });
+    }
     set({
       status: "fetching",
       error: null,
@@ -215,9 +229,9 @@ export const useStudio = create<StudioState>((set, get) => ({
       }
       // Todo lo que solo depende del bbox o de los modelos arranca YA, en paralelo con Overture:
       // agua/árboles, lista de fotos de calle y descarga + inicialización de los modelos ONNX.
-      const landP = fetchLandLayersFn({
+      const landP = timedAsync<Awaited<ReturnType<typeof fetchLandLayersFn>>>("Capas de terreno (agua, árboles, calles)", () => fetchLandLayersFn({
         data: { minLon: box.minLon, minLat: box.minLat, maxLon: box.maxLon, maxLat: box.maxLat },
-      }).catch((e) => {
+      })).catch((e) => {
         console.warn("[generate] agua/árboles no disponibles", e);
         return null;
       });
@@ -228,7 +242,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       // Una sola petición: el servidor consulta edificios, calles y agua en paralelo.
       set({ progress: 8, progressLabel: "Loading buildings…" });
       const { width, depth } = bboxSizeMeters(box);
-      let data = await fetchCityTiled(
+      let data = await timedAsync("Overture: edificios (teselas)", () => fetchCityTiled(
         (tile) =>
           fetchOvertureLayerFn({
             data: { ...base, layer: "tile", tile },
@@ -240,8 +254,9 @@ export const useStudio = create<StudioState>((set, get) => ({
             progressLabel: `Loading city tiles ${done}/${total}…`,
           }),
         6,
-      );
+      ));
       const overtureBuildings = data?.buildings?.length ?? 0;
+      dlog.info(`Overture: ${overtureBuildings} edificios, extent ${JSON.stringify(data?.extent)}`);
 
       // Respaldo: si Overture no dio edificios, probar OpenStreetMap (Overpass).
       if (!data?.buildings?.length) {
@@ -283,14 +298,17 @@ export const useStudio = create<StudioState>((set, get) => ({
       const streetTask = async () => {
         if (!get().streetColors) return;
         try {
-          const res = await enrichFacadeColorsFromStreet(
-            data,
-            (done, total) => {
-              streetFrac = done / Math.max(1, total);
-              report();
-            },
-            streetListP,
+          const res = await timedAsync("Fotos de calle (colores de fachada)", () =>
+            enrichFacadeColorsFromStreet(
+              data,
+              (done, total) => {
+                streetFrac = done / Math.max(1, total);
+                report();
+              },
+              streetListP,
+            ),
           );
+          dlog.info(`Fotos de calle: ${JSON.stringify(res)}`);
           if (res.notConfigured) {
             toast.warning("Fotos de calle no configuradas: define MAPILLARY_TOKEN en el servidor. Se usan los colores estándar.");
           } else if (res.warning && res.applied === 0) {
@@ -316,12 +334,15 @@ export const useStudio = create<StudioState>((set, get) => ({
           if (!sat) {
             toast.warning("IA propia: no se pudo descargar la imagen aérea. Se usan los datos estándar.");
           } else {
-            const res = await enrichBuildingsWithAI(data, sat, {
-              onProgress: (done, total) => {
-                aiFrac = done / Math.max(1, total);
-                report();
-              },
-            });
+            const res = await timedAsync("IA de edificios", () =>
+              enrichBuildingsWithAI(data, sat, {
+                onProgress: (done, total) => {
+                  aiFrac = done / Math.max(1, total);
+                  report();
+                },
+              }),
+            );
+            dlog.info(`IA de edificios: ${JSON.stringify(res)}`);
             if (res.noModel) {
               toast.warning("IA propia: no hay modelo en /models (building-net.onnx). Entrénalo con ml/ y cópialo. Se usan los datos estándar.");
             } else if (res.warning) {
@@ -337,7 +358,12 @@ export const useStudio = create<StudioState>((set, get) => ({
         }
       };
 
-      await Promise.all([landDone, streetTask(), aiTask()]);
+      await timedAsync("Capas de terreno + fotos de calle + IA (en paralelo)", () => Promise.all([landDone, streetTask(), aiTask()]));
+      dlog.info(
+        `Datos listos: ${data.buildings.length} edificios, ${data.roads?.length ?? 0} vías ` +
+          `(${data.roads?.filter((r) => r.bridge).length ?? 0} puente, ${data.roads?.filter((r) => r.tunnel).length ?? 0} túnel), ` +
+          `${data.water?.length ?? 0} aguas, ${data.osmTrees?.length ?? 0} árboles OSM`,
+      );
       set({
         city: data,
         status: "meshing",
@@ -346,6 +372,7 @@ export const useStudio = create<StudioState>((set, get) => ({
         progressLabel: "Building 3D scene…",
       });
     } catch (e) {
+      dlog.error(e);
       set({
         status: "error",
         error: e instanceof Error && e.message ? e.message : typeof e === "string" && e ? e : "Could not fetch map data.",
@@ -356,11 +383,15 @@ export const useStudio = create<StudioState>((set, get) => ({
     }
   },
 
-  setReady: (stats) =>
-    set({ status: "ready", stats, error: null, progress: 100, progressLabel: "Done" }),
+  setReady: (stats) => {
+    dlog.info(`LISTO: ${JSON.stringify(stats)}`);
+    set({ status: "ready", stats, error: null, progress: 100, progressLabel: "Done" });
+  },
 
-  setMeshError: (message) =>
-    set({ status: "error", error: message, progress: 0, progressLabel: "" }),
+  setMeshError: (message) => {
+    dlog.error(`Error al construir la escena 3D: ${message}`);
+    set({ status: "error", error: message, progress: 0, progressLabel: "" });
+  },
 
   setMeshProgress: (fraction, label) => {
     // Meshing occupies 45% → 99%. Clamp so we never hit 100 before setReady.

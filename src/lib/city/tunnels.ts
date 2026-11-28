@@ -15,6 +15,7 @@ import * as THREE from "three";
 import type { HeightGrid } from "./elevation";
 import { bilinear } from "./flatten";
 import { len, resample } from "./bridges";
+import { applySlopeBlend } from "./terrain-material";
 import type { CityData, Ring, RoadFeature } from "./types";
 
 export type TunnelKind = "road" | "rail" | "ped";
@@ -321,17 +322,17 @@ export function buildTunnels(plans: TunnelPlan[], ctx: TunnelCtx = {}): TunnelRe
         const floorCol2 = floorCol;
         quad(lit, at(i, -half, 0), at(i, half, 0), at(j, half, 0), at(j, -half, 0), floorCol2);
         markings(lit, i, j, false);
-        // taludes de corte: del borde de la solera suben 1:1 hasta tocar el terreno natural
+        // taludes de corte: del borde de la solera suben (1.6 m por m) hasta tocar el terreno natural
         for (const sd of [-1, 1]) {
           const ends: [number, number, number][] = [];
           for (const k of [i, j]) {
             const lx = P[k][0] - tz[k] * (half + 0.05) * sd, lz = P[k][1] + tx[k] * (half + 0.05) * sd;
             const nxk = -tz[k] * sd, nzk = tx[k] * sd;
-            let tEnd = 0.8;
+            let tEnd = 0.5;
             if (gAt) {
-              for (let t = 0.8; t <= 26; t += 0.8) { tEnd = t; if (gAt(lx + nxk * t, lz + nzk * t) >= f[k] + t * 1.0) break; }
+              for (let t = 0.5; t <= 14; t += 0.5) { tEnd = t; if (gAt(lx + nxk * t, lz + nzk * t) >= f[k] + t * 1.6) break; }
             }
-            ends.push([lx + nxk * tEnd, f[k] + tEnd, lz + nzk * tEnd]);
+            ends.push([lx + nxk * tEnd, f[k] + tEnd * 1.6, lz + nzk * tEnd]);
           }
           const e0 = slopeVert(P[i][0] - tz[i] * (half + 0.05) * sd, f[i], P[i][1] + tx[i] * (half + 0.05) * sd);
           const e1 = slopeVert(ends[0][0], ends[0][1], ends[0][2]);
@@ -344,21 +345,42 @@ export function buildTunnels(plans: TunnelPlan[], ctx: TunnelCtx = {}): TunnelRe
     }
 
     // portales: marco de hormigón en arco en cada extremo del tramo cubierto (un solo anillo, sin losas sueltas)
-    const headwall = (i: number) => {
-      const FR = 1.1; // ancho del marco
-      const outerPt = (x: number, y: number): [number, number] => {
+    const headwall = (i: number, dirSign: number) => {
+      // dirSign: +1 si hacia afuera es la dirección de la vía (portal de salida), -1 si es contraria (portal de entrada)
+      const FR = 1.1, HOOD = 2.4, T = 0.6;
+      const sh = (lat: number, up: number, d: number): V => [P[i][0] - tz[i] * lat + tx[i] * d * dirSign, f[i] + up, P[i][1] + tx[i] * lat + tz[i] * d * dirSign];
+      const outerFrame = (x: number, y: number): [number, number] => {
         if (y <= wallH + 1e-6) return [x + Math.sign(x) * FR, y];
         return [x * (1 + FR / half), wallH + (y - wallH) * (1 + FR / ry)];
+      };
+      const outerShell = (x: number, y: number): [number, number] => {
+        if (y <= wallH + 1e-6) return [x + Math.sign(x) * T, y];
+        return [x * (1 + T / half), wallH + (y - wallH) * (1 + T / ry)];
       };
       for (let k = 0; k < prof.length - 1; k++) {
         const [x0, y0] = prof[k], [x1, y1] = prof[k + 1];
         if (y0 === 0 && y1 === 0) continue;
-        const [ox0, oy0] = outerPt(x0, y0), [ox1, oy1] = outerPt(x1, y1);
-        quad(lit, at(i, x0, y0), at(i, x1, y1), at(i, ox1, oy1), at(i, ox0, oy0), CONC);
+        // marco frontal, al final de la visera
+        const [fx0, fy0] = outerFrame(x0, y0), [fx1, fy1] = outerFrame(x1, y1);
+        quad(lit, sh(x0, y0, HOOD), sh(x1, y1, HOOD), sh(fx1, fy1, HOOD), sh(fx0, fy0, HOOD), CONC);
+        // visera: intradós (interior) y trasdós (exterior) entre el portal y el marco
+        quad(lit, sh(x0, y0, 0), sh(x1, y1, 0), sh(x1, y1, HOOD), sh(x0, y0, HOOD), CONC);
+        const [sx0, sy0] = outerShell(x0, y0), [sx1, sy1] = outerShell(x1, y1);
+        quad(lit, sh(sx0, sy0, 0), sh(sx1, sy1, 0), sh(sx1, sy1, HOOD), sh(sx0, sy0, HOOD), CONC);
+        // cara del marco hacia el cerro (cierra el espesor)
+        quad(lit, sh(sx0, sy0, 0), sh(sx1, sy1, 0), sh(fx1, fy1, 0), sh(fx0, fy0, 0), CONC);
+      }
+      // muros de ala: se abren hacia afuera y bajan hasta el nivel de la solera (contienen el talud a ambos lados)
+      const WING = 6.5, SPLAY = 3.2, top = H + ROOF + 0.9;
+      for (const sd of [-1, 1]) {
+        const lat0 = sd * (half + FR);
+        quad(lit, sh(lat0, 0, HOOD), sh(lat0, top, HOOD), sh(lat0 + sd * SPLAY, 0.7, HOOD + WING), sh(lat0 + sd * SPLAY, 0, HOOD + WING), CONC);
+        quad(lit, sh(lat0, top, HOOD), sh(lat0 + sd * 0.4, top, HOOD), sh(lat0 + sd * (SPLAY + 0.4), 0.7, HOOD + WING), sh(lat0 + sd * SPLAY, 0.7, HOOD + WING), CONC);
       }
     };
     for (let i = 0; i < n; i++) {
-      if (!open[i] && (i === 0 || open[i - 1] || i === n - 1 || open[i + 1])) headwall(i);
+      if (!open[i] && (i === 0 || open[i - 1])) headwall(i, -1); // entrada: afuera = contra la dirección de la vía
+      if (!open[i] && (i === n - 1 || open[i + 1])) headwall(i, +1); // salida
     }
 
     // luminarias emisivas en la bóveda
@@ -372,12 +394,11 @@ export function buildTunnels(plans: TunnelPlan[], ctx: TunnelCtx = {}): TunnelRe
       const cx = P[i][0] + (P[i + 1][0] - P[i][0]) * t, cz = P[i][1] + (P[i + 1][1] - P[i][1]) * t;
       const fy = f[i] + (f[i + 1] - f[i]) * t;
       const ux = tx[i], uz = tz[i];
-      const lats = kind === "ped" ? [0] : [-half * 0.45, half * 0.45];
+      const lats = kind === "ped" ? [0] : [-half * 0.3, half * 0.3];
       for (const lat of lats) {
-        const y = fy + archY(lat) - 0.06;
-        const L = 0.8, W = 0.16;
-        // (ux,uz) = tangente; (-uz,ux) = normal lateral
-        const pp = (a: number, b: number): V => [cx + ux * a - uz * (lat + b), y, cz + uz * a + ux * (lat + b)];
+        const L = 0.8, W = 0.14;
+        // cada esquina sigue la superficie de la bóveda: la luminaria queda pegada, sin astillas
+        const pp = (a: number, b: number): V => [cx + ux * a - uz * (lat + b), fy + archY(lat + b) - 0.05, cz + uz * a + ux * (lat + b)];
         quad(bak, pp(-L, -W), pp(L, -W), pp(L, W), pp(-L, W), LAMP);
         lamps++;
       }
@@ -407,6 +428,7 @@ export function buildTunnels(plans: TunnelPlan[], ctx: TunnelCtx = {}): TunnelRe
     sg.computeVertexNormals();
     const sm = (ctx.terrainMat as THREE.MeshStandardMaterial).clone();
     sm.side = THREE.DoubleSide;
+    applySlopeBlend(sm);
     slopeMesh = new THREE.Mesh(sg, sm);
     slopeMesh.name = "tunnel_cuts";
     slopeMesh.receiveShadow = true;

@@ -1,4 +1,4 @@
-import { Download, LoaderCircle, MapPinned, RotateCw, Search } from "lucide-react";
+import { Bug, Download, LoaderCircle, MapPinned, RotateCw, Search } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -10,6 +10,7 @@ import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { bboxSizeMeters, formatSpan, validateBBox } from "@/lib/city/geo";
 import { cityFilename } from "@/lib/city/filename";
+import { buildDebugReport, copyText } from "@/lib/debug-log";
 import { cn } from "@/lib/utils";
 import { currentSpanLabel, useStudio } from "@/store/studio";
 
@@ -68,6 +69,37 @@ export function ControlPanel({ exportFn }: Props) {
       toast.error(err instanceof Error ? err.message : "Export failed.");
     } finally {
       setBusyExport(false);
+    }
+  };
+
+  const onCopyDebug = async () => {
+    try {
+      const st = useStudio.getState();
+      const { city, ...rest } = st;
+      const roads = city?.roads ?? [];
+      const countBy = (f: (r: (typeof roads)[number]) => string) =>
+        roads.reduce<Record<string, number>>((m, r) => ((m[f(r)] = (m[f(r)] ?? 0) + 1), m), {});
+      const report = buildDebugReport({
+        "Estado de la app": rest,
+        "Datos de la ciudad (conteos)": city
+          ? {
+              edificios: city.buildings?.length ?? 0,
+              vias: roads.length,
+              viasPorClase: countBy((r) => r.cls),
+              puentesMarcados: roads.filter((r) => r.bridge).length,
+              tunelesMarcados: roads.filter((r) => r.tunnel).length,
+              aguas: city.water?.length ?? 0,
+              arbolesOSM: city.osmTrees?.length ?? 0,
+              extent: city.extent,
+            }
+          : "(sin ciudad generada todavía)",
+      });
+      const how = await copyText(report);
+      const kb = Math.round(report.length / 1024);
+      if (how === "download") toast.warning(`No se pudo copiar; se descargó el log (${kb} KB)`);
+      else toast.success(`Log completo copiado (${kb} KB)`);
+    } catch (e) {
+      toast.error(`No se pudo generar el log: ${e instanceof Error ? e.message : String(e)}`);
     }
   };
 
@@ -334,6 +366,10 @@ export function ControlPanel({ exportFn }: Props) {
               GLB
             </Button>
           </div>
+          <Button type="button" variant="ghost" size="sm" className="w-full text-xs text-subtle" onClick={() => void onCopyDebug()}>
+            <Bug />
+            Copy debug log
+          </Button>
           <p className="text-[11px] leading-snug text-subtle">
             {placeName} · {formatSpan(width)} × {formatSpan(depth)} · Overture Maps
           </p>

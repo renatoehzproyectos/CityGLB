@@ -12,6 +12,8 @@ import { buildWaterMesh } from "./water";
 import { analyzeVegetation } from "./vegetation";
 import { flattenTerrain, type RoadProfile } from "./flatten";
 import { buildRibbons } from "./ribbons";
+import { applySlopeBlend } from "./terrain-material";
+import { dlog, timed, timedAsync } from "@/lib/debug-log";
 import { buildBridges, collectBridges } from "./bridges";
 import { buildTunnels, openCutRoads, planTunnels, type TunnelPlan, type TunnelHit } from "./tunnels";
 import { buildVegetation } from "./vegetation-gl";
@@ -651,7 +653,10 @@ export async function buildCityMeshes(
   group.name = "CityGLB";
 
   const wantSatellite = Boolean(options.satellite);
-  const onProgress = options.onProgress;
+  const onProgress = (fraction: number, label: string) => {
+    dlog.stage(`[escena] ${(fraction * 100).toFixed(0)}% ${label}`);
+    options.onProgress?.(fraction, label);
+  };
   const realistic = options.realistic;
 
   // Elevación, cobertura y satélite dependen solo del bbox: normalmente ya se están
@@ -665,13 +670,13 @@ export async function buildCityMeshes(
   const satPromise = assets.sat;
   onProgress?.(0.1, "Loading terrain data…");
 
-  const rawGrid = await elevPromise;
+  const rawGrid = await timedAsync("escena: esperar elevación/satélite", () => elevPromise);
   let roadProfiles: RoadProfile[] = [];
   let gridW = rawGrid; // se reasigna (aplanado, túneles); luego se congela en `grid`
   if (rawGrid && cfg.FLATTEN_URBAN) {
     try {
       onProgress?.(0.3, "Flattening urban terrain…");
-      const f = flattenTerrain(rawGrid, data);
+      const f = timed("flattenTerrain", () => flattenTerrain(rawGrid, data));
       gridW = f.grid;
       roadProfiles = f.profiles;
       console.info("[flatten]", f.stats);
@@ -715,13 +720,14 @@ export async function buildCityMeshes(
     // look when viewing the terrain from above with inverted lighting.
     side: THREE.DoubleSide,
   });
+  applySlopeBlend(terrainMat);
 
   // Túneles: planifica rasante y talla las trincheras en la malla de alturas ANTES de crear el terreno
   let tunnelPlans: TunnelPlan[] = [];
   if (gridW && data.roads?.some((r) => r.tunnel)) {
     try {
       onProgress?.(0.5, "Planning tunnels…");
-      const tp = planTunnels(data, gridW);
+      const tp = timed("planTunnels", () => planTunnels(data, gridW!));
       gridW = tp.grid;
       tunnelPlans = tp.plans;
     } catch (e) {
@@ -819,7 +825,7 @@ export async function buildCityMeshes(
   if (roadProfiles.length) {
     try {
       onProgress?.(0.9, "Leveling roads…");
-      const rb = buildRibbons(roadProfiles, data.extent, terrainMat, groundAt);
+      const rb = timed("buildRibbons", () => buildRibbons(roadProfiles, data.extent, terrainMat, groundAt));
       if (rb) {
         ribbonsObj = rb.group;
         ribbonAtFn = rb.ribbonAt;
@@ -839,7 +845,7 @@ export async function buildCityMeshes(
   if (data.roads?.length) {
     try {
       onProgress?.(0.92, "Building bridges…");
-      const b = buildBridges(collectBridges(data), groundAt);
+      const b = timed("buildBridges", () => buildBridges(collectBridges(data), groundAt));
       if (b) {
         bridgesObj = b.group;
         deckAt = b.deckAt;
@@ -858,7 +864,7 @@ export async function buildCityMeshes(
   if (tunnelPlans.length) {
     try {
       onProgress?.(0.93, "Building tunnels…");
-      const t = buildTunnels(tunnelPlans, { groundAt, extent: data.extent, terrainMat });
+      const t = timed("buildTunnels", () => buildTunnels(tunnelPlans, { groundAt, extent: data.extent, terrainMat }));
       if (t) {
         tunnelsObj = t.group;
         tunnelFloorAt = t.floorAt;
@@ -886,7 +892,7 @@ export async function buildCityMeshes(
     try {
       onProgress?.(0.94, "Placing vegetation…");
       const veg = satCanvas
-        ? analyzeVegetation(satCanvas, vegData, roofSampler)
+        ? timed("analyzeVegetation", () => analyzeVegetation(satCanvas, vegData, roofSampler))
         : { trees: [], grass: [], coverUsed: false };
       const built = await buildVegetation(veg.trees, veg.grass, groundAt, {
         x: (data.extent.minX + data.extent.maxX) / 2,
