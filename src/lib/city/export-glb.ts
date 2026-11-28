@@ -119,8 +119,8 @@ export async function exportGroupToGlb(group: Group): Promise<ArrayBuffer> {
   }
 }
 
-export function downloadBuffer(buffer: ArrayBuffer, filename: string): void {
-  const blob = new Blob([buffer], { type: "model/gltf-binary" });
+export function downloadBuffer(buffer: ArrayBuffer, filename: string, mime = "model/gltf-binary"): void {
+  const blob = new Blob([buffer], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

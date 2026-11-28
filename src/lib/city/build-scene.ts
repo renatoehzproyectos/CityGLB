@@ -606,6 +606,8 @@ export type CityMeshes = {
   water?: THREE.Mesh;
   /** Árboles (modelo 3D instanciado + malla simple de respaldo). */
   trees?: THREE.Object3D;
+  /** Posición y radio de copa de cada árbol colocado (para exportar a otros motores). */
+  treePoints?: { x: number; z: number; r: number }[];
   /** Césped instanciado en zonas verdes sin árboles. */
   grass?: THREE.Object3D;
   /** Puentes (tablero, parapetos, pilas). */
@@ -883,6 +885,7 @@ export async function buildCityMeshes(
   let treesObj: THREE.Object3D | undefined;
   let grassObj: THREE.Object3D | undefined;
   let treeCount = 0;
+  let treePoints: { x: number; z: number; r: number }[] = [];
   let treeModels = 0;
   let grassPatches = 0;
   let vegTick: ((t: number) => void) | undefined;
@@ -904,6 +907,7 @@ export async function buildCityMeshes(
       if (built.trees) {
         treesObj = built.trees;
         treeCount = veg.trees.length;
+        treePoints = veg.trees.map((t) => ({ x: t.x, z: t.z, r: t.r }));
         group.add(built.trees);
       }
       if (built.grass) {
@@ -925,6 +929,7 @@ export async function buildCityMeshes(
     terrain: terrainMesh,
     water: waterMesh,
     trees: treesObj,
+    treePoints,
     grass: grassObj,
     bridges: bridgesObj,
     deckAt,

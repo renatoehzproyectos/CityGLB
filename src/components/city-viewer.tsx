@@ -12,9 +12,13 @@ import {
   type VehicleInput,
 } from "@/lib/city/vehicle";
 import { VehicleHud } from "@/components/vehicle-hud";
+import { GameHud, type Telemetry } from "@/components/game-hud";
+import { createMinimap, type Minimap } from "@/lib/city/minimap";
+import { sampleHeight } from "@/lib/city/elevation";
 import { cn } from "@/lib/utils";
 import { useStudio } from "@/store/studio";
 import { dlog } from "@/lib/debug-log";
+import { toast } from "sonner";
 
 type Layers = {
   buildings: boolean;
@@ -73,6 +77,17 @@ export function CityViewer({
   const phaseRef = useRef<"pick" | "drive">("pick");
   const inputRef = useRef<VehicleInput>({ ...EMPTY_INPUT });
   const vehicleRef = useRef<VehicleController | null>(null);
+  // --- demo «de juego»: telemetría, minimapa, hora del día y paquete para motores
+  const telemetryRef = useRef<Telemetry>({ x: 0, z: 0, heading: 0, speed: 0, agl: 0, elev: 0 });
+  const minimapRef = useRef<Minimap | null>(null);
+  const timeOfDayRef = useRef<((h: number | null) => void) | null>(null);
+  const gamePackRef = useRef<(() => Promise<void>) | null>(null);
+  const [hour, setHour] = useState<number | null>(null);
+  const hourRef = useRef<number | null>(null);
+  hourRef.current = hour;
+  useEffect(() => {
+    timeOfDayRef.current?.(hour);
+  }, [hour]);
   const sceneApiRef = useRef<{
     THREE: typeof import("three");
     scene: import("three").Scene;
@@ -262,7 +277,8 @@ export function CityViewer({
       }
       // Stronger ambient so satellite albedo stays readable from above
       // (ACES tone-mapping otherwise crushes photo textures into mud).
-      scene.add(new THREE.AmbientLight(0xffffff, satellite ? 0.35 : 0.22));
+      const ambient = new THREE.AmbientLight(0xffffff, satellite ? 0.35 : 0.22);
+      scene.add(ambient);
       if (satellite) {
         renderer.toneMappingExposure = 1.2;
       }
@@ -305,6 +321,108 @@ export function CityViewer({
       orbit.maxDistance = span * 4;
       orbit.autoRotate = false;
 
+      // ---- Hora del día: mueve el sol y ajusta luz/cielo/niebla. null = iluminación original.
+      const base = {
+        sunPos: dir.position.clone(),
+        sunColor: dir.color.clone(),
+        sunI: dir.intensity,
+        hemiI: hemi.intensity,
+        hemiSky: hemi.color.clone(),
+        hemiGround: hemi.groundColor.clone(),
+        ambI: ambient.intensity,
+        exposure: renderer.toneMappingExposure,
+        skyColor: skyMat.color.clone(),
+        fogColor: scene.fog ? (scene.fog as import("three").Fog).color.clone() : null,
+      };
+      const sunR = base.sunPos.length();
+      const northernSun = city.origin.lat >= 0; // el sol de mediodía queda al sur en el hemisferio norte
+      const smooth = (a: number, b: number, x: number) => {
+        const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+        return t * t * (3 - 2 * t);
+      };
+      const setTimeOfDay = (h: number | null) => {
+        if (h == null) {
+          dir.position.copy(base.sunPos);
+          dir.color.copy(base.sunColor);
+          dir.intensity = base.sunI;
+          hemi.intensity = base.hemiI;
+          hemi.color.copy(base.hemiSky);
+          hemi.groundColor.copy(base.hemiGround);
+          ambient.intensity = base.ambI;
+          renderer.toneMappingExposure = base.exposure;
+          skyMat.color.copy(base.skyColor);
+          if (base.fogColor) (scene.fog as import("three").Fog).color.copy(base.fogColor);
+          return;
+        }
+        const t = (h - 6) / 12; // 0 = amanecer (06:00), 1 = atardecer (18:00)
+        const el = Math.sin(Math.PI * t) * 1.15; // radianes (negativo = bajo el horizonte)
+        const elDeg = (el * 180) / Math.PI;
+        const horizon = Math.cos(Math.PI * t);
+        const lift = Math.max(el, -0.2);
+        dir.position.set(
+          sunR * Math.cos(lift) * horizon,
+          sunR * Math.sin(el >= 0 ? Math.max(el, 0.02) : 0.02),
+          (northernSun ? 1 : -1) * sunR * Math.cos(lift) * Math.abs(Math.sin(Math.PI * t)) * 0.55,
+        );
+        const day = smooth(-3, 14, elDeg); // 0 noche · 1 día pleno
+        const warm = 1 - smooth(4, 26, elDeg); // cerca del horizonte: tonos cálidos
+        dir.color.setRGB(1, 0.95 - 0.33 * warm, 0.88 - 0.53 * warm);
+        dir.intensity = base.sunI * day;
+        hemi.intensity = base.hemiI * (0.16 + 0.84 * day);
+        hemi.color.copy(base.hemiSky).lerp(new THREE.Color(0x16213f), 1 - day);
+        hemi.groundColor.copy(base.hemiGround).multiplyScalar(0.25 + 0.75 * day);
+        ambient.intensity = base.ambI * (0.25 + 0.75 * day);
+        renderer.toneMappingExposure = base.exposure * (0.85 + 0.15 * day);
+        const sky = new THREE.Color(1, 1, 1)
+          .lerp(new THREE.Color(1, 0.7, 0.52), warm * day * 0.8)
+          .lerp(new THREE.Color(0.05, 0.07, 0.16), 1 - day);
+        skyMat.color.copy(base.skyColor).multiply(sky);
+        if (base.fogColor) (scene.fog as import("three").Fog).color.copy(base.fogColor).multiply(sky);
+        dir.castShadow = renderer.shadowMap.enabled && day > 0.05;
+      };
+      timeOfDayRef.current = setTimeOfDay;
+      setTimeOfDay(hourRef.current);
+
+      // ---- Minimapa y paquete de datos para motores de juego
+      minimapRef.current = createMinimap(city);
+      gamePackRef.current = async () => {
+        const { buildGamePack } = await import("@/lib/city/game-pack");
+        const zip = await buildGamePack(city, meshes.heightGrid, { sceneTreePoints: meshes.treePoints });
+        const buf = zip.buffer.slice(zip.byteOffset, zip.byteOffset + zip.byteLength) as ArrayBuffer;
+        downloadBuffer(buf, cityFilename(city.placeName).replace(/\.glb$/, "-gamepack.zip"), "application/zip");
+      };
+
+      // ---- Teclado (escritorio): WASD / flechas, espacio = freno, Shift/Ctrl = potencia (avión)
+      const keys = new Set<string>();
+      let kbThrottle = 0, kbThrottleUsed = false;
+      const onKeyDown = (e: KeyboardEvent) => {
+        if ((e.target as HTMLElement | null)?.tagName === "INPUT") return;
+        keys.add(e.code);
+        if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code) && phaseRef.current === "drive") e.preventDefault();
+      };
+      const onKeyUp = (e: KeyboardEvent) => keys.delete(e.code);
+      window.addEventListener("keydown", onKeyDown);
+      window.addEventListener("keyup", onKeyUp);
+      const keyboardInput = (dt: number, mode: "car" | "plane"): VehicleInput => {
+        const inp = { ...inputRef.current };
+        const k = (...c: string[]) => c.some((x) => keys.has(x));
+        const steer = (k("KeyD", "ArrowRight") ? 1 : 0) - (k("KeyA", "ArrowLeft") ? 1 : 0);
+        if (steer) inp.steer = steer;
+        if (mode === "car") {
+          const th = (k("KeyW", "ArrowUp") ? 1 : 0) - (k("KeyS", "ArrowDown") ? 1 : 0);
+          if (th) inp.throttle = th;
+          if (k("Space")) inp.brake = true;
+        } else {
+          const pitch = (k("KeyS", "ArrowDown") ? 1 : 0) - (k("KeyW", "ArrowUp") ? 1 : 0); // tirar hacia atrás = morro arriba
+          if (pitch) inp.pitch = pitch;
+          if (k("ShiftLeft", "ShiftRight")) { kbThrottle = Math.min(1, kbThrottle + dt * 0.6); kbThrottleUsed = true; }
+          if (k("ControlLeft", "ControlRight")) { kbThrottle = Math.max(0, kbThrottle - dt * 0.6); kbThrottleUsed = true; }
+          if (kbThrottleUsed) inp.throttle = kbThrottle;
+        }
+        return inp;
+      };
+      const fwd = new THREE.Vector3();
+
       // Spawn marker (visible in pick phase)
       const markerGeo = new THREE.SphereGeometry(1.2, 12, 12);
       const markerMat = new THREE.MeshStandardMaterial({
@@ -342,6 +460,7 @@ export function CityViewer({
         const p = hits[0].point;
         spawnMarker.position.set(p.x, p.y + 1.5, p.z);
         spawnMarker.visible = true;
+        telemetryRef.current = { x: p.x, z: p.z, heading: 0, speed: 0, agl: 0, elev: p.y };
 
         // Start vehicle
         vehicleRef.current?.dispose();
@@ -397,8 +516,23 @@ export function CityViewer({
 
         const mode = playModeRef.current;
         if (mode !== "orbit" && phaseRef.current === "drive" && vehicleRef.current) {
-          vehicleRef.current.update(dt, inputRef.current);
-          updateFollowCamera(camera, vehicleRef.current.group, mode, dt, meshes.tunnelAt);
+          const veh = vehicleRef.current;
+          const prev = telemetryRef.current;
+          veh.update(dt, keys.size ? keyboardInput(dt, mode) : inputRef.current);
+          updateFollowCamera(camera, veh.group, mode, dt, meshes.tunnelAt);
+          // Telemetría para el HUD (heading: grados horarios desde el norte; norte = −z)
+          const pos = veh.getPosition();
+          fwd.set(0, 0, 1).applyQuaternion(veh.group.quaternion);
+          const ground = meshes.heightGrid ? sampleHeight(meshes.heightGrid, pos.x, -pos.z) : 0;
+          const inst = dt > 0 ? Math.hypot(pos.x - prev.x, pos.z - prev.z) / dt : 0;
+          telemetryRef.current = {
+            x: pos.x,
+            z: pos.z,
+            heading: (Math.atan2(fwd.x, -fwd.z) * 180) / Math.PI,
+            speed: prev.speed * 0.8 + inst * 0.2, // suavizado
+            agl: Math.max(0, pos.y - ground),
+            elev: ground,
+          };
         } else {
           orbit.update();
         }
@@ -437,6 +571,11 @@ export function CityViewer({
         timer.dispose();
         orbit.dispose();
         renderer.domElement.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("keydown", onKeyDown);
+        window.removeEventListener("keyup", onKeyUp);
+        timeOfDayRef.current = null;
+        gamePackRef.current = null;
+        minimapRef.current = null;
         vehicleRef.current?.dispose();
         vehicleRef.current = null;
         sceneApiRef.current = null;
@@ -477,6 +616,21 @@ export function CityViewer({
     >
       <div ref={hostRef} className="absolute inset-0" />
       <VehicleHud mode={playMode} phase={phase} onMode={handleMode} onInput={handleInput} />
+      <GameHud
+        mode={playMode}
+        driving={playMode !== "orbit" && phase === "drive"}
+        telemetryRef={telemetryRef}
+        minimapRef={minimapRef}
+        hour={hour}
+        onHour={setHour}
+        onExportPack={async () => {
+          try {
+            await gamePackRef.current?.();
+          } catch (e) {
+            toast.error(e instanceof Error ? e.message : "Game pack export failed.");
+          }
+        }}
+      />
     </div>
   );
 }
