@@ -330,7 +330,14 @@ export function buildTunnels(plans: TunnelPlan[], ctx: TunnelCtx = {}): TunnelRe
             const nxk = -tz[k] * sd, nzk = tx[k] * sd;
             let tEnd = 0.5;
             if (gAt) {
-              for (let t = 0.5; t <= 14; t += 0.5) { tEnd = t; if (gAt(lx + nxk * t, lz + nzk * t) >= f[k] + t * 1.6) break; }
+              // sin ladera que contener (terreno bajo la solera junto al borde, p. ej. entrada de un puente sobre un valle)
+              // o sin llegar a tocarla en 14 m: no se levanta talud (antes quedaba un muro de ~22 m flotando en el aire)
+              let hit = false;
+              tEnd = 0.05;
+              if (gAt(lx, lz) >= f[k] - 0.3) {
+                for (let t = 0.5; t <= 14; t += 0.5) { if (gAt(lx + nxk * t, lz + nzk * t) >= f[k] + t * 1.6) { tEnd = t; hit = true; break; } }
+              }
+              if (!hit) tEnd = 0.05;
             }
             ends.push([lx + nxk * tEnd, f[k] + tEnd * 1.6, lz + nzk * tEnd]);
           }
