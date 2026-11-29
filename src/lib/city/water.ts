@@ -1,7 +1,7 @@
 /**
  * Agua real: polígonos de Overture (base/water) → malla plana por cuerpo de agua.
  *  · Lagos, estanques, embalses y océano: un solo nivel por polígono.
- *  · Ríos y canales: se parten en celdas de 250 m y cada una toma su nivel (siguen la pendiente).
+ *  · Ríos y canales: se parten en celdas de 80 m y cada una toma su nivel (siguen la pendiente).
  *  · El nivel sale del terreno (Copernicus DSM ya viene "aplanado" sobre el agua).
  *  · El color sale de la imagen satelital bajo el polígono (agua turbia, verde, azul…).
  */
@@ -19,7 +19,7 @@ function waveFor(kind: string): number {
   return 0.15; // estanques, piscinas, balsas…
 }
 
-const CELL_M = 250;
+const CELL_M = 80;
 const FLAT_KINDS = new Set(["lake", "pond", "reservoir", "ocean", "sea", "basin", "lagoon", "oxbow", "wastewater", "pool", "water", "bay"]);
 const DEFAULT_COLOR: [number, number, number] = [0.1, 0.32, 0.42];
 
@@ -70,7 +70,7 @@ const quantile = (v: number[], q: number) => {
 };
 
 export type WaterDiag = { kind: string; level: number; area: number; samples: number; floatM: number; buriedM: number; floatFrac: number; buriedFrac: number; cx: number; cz: number };
-type Piece = { outer: Ring; holes: Ring[]; flatLevel?: number; flatColor?: [number, number, number]; wave: number };
+type Piece = { outer: Ring; holes: Ring[]; riverLevel?: boolean; flatLevel?: number; flatColor?: [number, number, number]; wave: number };
 
 export function buildWaterMesh(
   features: WaterFeature[],
@@ -89,7 +89,7 @@ export function buildWaterMesh(
     if (ringArea(p.outer) < 4) return;
     // Nivel y color a partir de los puntos interiores
     const pts = samplePoints(p.outer);
-    const level = (p.flatLevel ?? quantile(pts.map(([x, z]) => groundAt(x, z)), 0.7)) + 0.12;
+    const level = (p.flatLevel ?? quantile(pts.map(([x, z]) => groundAt(x, z)), p.riverLevel ? 0.2 : 0.7)) + 0.12;
     let color = p.flatColor;
     if (!color) {
       let r = 0, g = 0, b = 0, n = 0;
@@ -161,7 +161,7 @@ export function buildWaterMesh(
       for (let z = b.minZ; z < b.maxZ; z += CELL_M) {
         const cell: LocalBox = { minX: x, maxX: Math.min(x + CELL_M, b.maxX), minZ: z, maxZ: Math.min(z + CELL_M, b.maxZ) };
         const piece = clipPolygonToBox(clipped, cell);
-        if (piece) emit({ outer: piece, holes: [], wave: waveFor(kind || "river"), flatColor: riverColor });
+        if (piece) emit({ outer: piece, holes: [], riverLevel: true, wave: waveFor(kind || "river"), flatColor: riverColor });
       }
     }
   }

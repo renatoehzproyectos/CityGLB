@@ -188,7 +188,8 @@ function problemsBlock(city: CityData, meshes: CityMeshes | null, grid: HeightGr
     const why: string[] = [];
     if (maxPen > 1.5) why.push(`terreno atraviesa el tablero hasta ${n1(maxPen)} m (${n1(buriedM)} m de largo) cerca de x=${n1(p.P[worst][0])} z=${n1(p.P[worst][1])}`);
     if (maxH > 12 && totalLen < 60) why.push(`tablero a ${n1(maxH)} m del suelo en solo ${n1(totalLen)} m de largo (rampa/tablón) cerca de x=${n1(p.P[hMid][0])} z=${n1(p.P[hMid][1])}`);
-    if (maxSlope > 12) why.push(`pendiente del tablero ${n1(maxSlope)}°`);
+    const forced = totalLen > 0 ? (Math.atan2(Math.abs(p.deck[n - 1] - p.deck[0]), totalLen) * 180) / Math.PI : 0; // desnivel inevitable entre estribos
+    if (maxSlope > Math.max(12, forced * 1.5 + 6)) why.push(`pendiente del tablero ${n1(maxSlope)}° (desnivel medio entre estribos ${n1(forced)}°)`);
     if (totalLen > 150 && p.P.length) why.push(`vano muy largo (${n1(totalLen)} m) con perfil de recta+arco`);
     if (why.length) flag(`puente #${p.idx} cls=${p.cls}${p.inferred ? " (inferido)" : ""}: ${why.join(" | ")}`);
   }
