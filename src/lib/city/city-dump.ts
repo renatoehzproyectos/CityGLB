@@ -14,6 +14,7 @@ import { cfg } from "./config";
 import type { CityData } from "./types";
 import type { CityMeshes } from "./build-scene";
 import { sampleHeight, type HeightGrid } from "./elevation";
+import { DESPIKE_THRESHOLD_M } from "./despike";
 import { buildDebugReport } from "@/lib/debug-log";
 
 const n1 = (v: number) => (Number.isFinite(v) ? (Math.round(v * 10) / 10).toString() : String(v));
@@ -188,8 +189,13 @@ export function buildCityDump(city: CityData, meshes: CityMeshes | null, extra: 
   sec("ESTADÍSTICAS DE LA ESCENA");
   out.push(json(meshes?.stats ?? null));
 
+  sec("SANEADO DEL TERRENO Y DE LAS VÍAS");
+  out.push(`celdas atípicas del DEM corregidas: ${dbg?.despiked.length ?? 0}  (umbral ${DESPIKE_THRESHOLD_M} m sobre la mediana de las 8 vecinas)`);
+  for (const f of dbg?.despiked ?? []) out.push(`  i=${f.i} j=${f.j} x=${n2(f.x)} zNorte=${n2(f.zNorth)} ${n2(f.from)} → ${n2(f.to)} (pasada ${f.pass})`);
+  out.push(`vías recortadas al área: ${json(dbg?.roadsClipped ?? null)}`);
+
   gridBlock("TERRENO FINAL (malla de alturas usada por terreno, edificios, árboles y vehículo)", grid, out);
-  gridBlock("TERRENO ORIGINAL (DEM sin aplanar ni túneles)", dbg?.rawGrid, out);
+  gridBlock("TERRENO ORIGINAL (DEM tal como llegó, sin sanear ni aplanar)", dbg?.rawGrid, out);
   diffBlock(dbg?.rawGrid, grid, out);
   terrainDiagnostics(grid, out);
 

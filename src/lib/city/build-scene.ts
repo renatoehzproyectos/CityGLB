@@ -10,6 +10,7 @@ import { getCityAssets } from "./prefetch";
 import { MATERIAL_TINT, createFacadeMaterial } from "./facade-materials";
 import { buildWaterMesh } from "./water";
 import { analyzeVegetation } from "./vegetation";
+import { clipRoads, despikeGrid, type DespikeFix } from "./despike";
 import { flattenTerrain, type FlattenStats, type RoadProfile } from "./flatten";
 import type { Bridge } from "./bridges";
 import { buildRibbons } from "./ribbons";
@@ -637,7 +638,10 @@ export type CityMeshes = {
 
 export type SceneDebug = {
   /** Malla de elevación original (DEM), antes de aplanar / tallar túneles. */
+  /** DEM tal como llegó (con sus celdas atípicas, si las hubo). */
   rawGrid: HeightGrid | null | undefined;
+  despiked: DespikeFix[];
+  roadsClipped: { clipped: number; dropped: number };
   flattenStats?: FlattenStats;
   flattenError?: string;
   roadProfiles: RoadProfile[];
@@ -664,9 +668,13 @@ export type RealisticOptions = {
 };
 
 export async function buildCityMeshes(
-  data: CityData,
+  dataIn: CityData,
   options: BuildSceneOptions = {}
 ): Promise<CityMeshes> {
+  // Las vías llegan sin recortar al bbox: fuera del terreno no hay malla que las sostenga.
+  const clip = clipRoads(dataIn.roads, dataIn.extent);
+  const data: CityData = clip.clipped || clip.dropped ? { ...dataIn, roads: clip.roads } : dataIn;
+  if (clip.clipped || clip.dropped) dlog.info(`Vías recortadas al área: ${clip.clipped} recortadas, ${clip.dropped} descartadas (totalmente fuera)`);
   const group = new THREE.Group();
   group.name = "CityGLB";
 
@@ -688,7 +696,11 @@ export async function buildCityMeshes(
   const satPromise = assets.sat;
   onProgress?.(0.1, "Loading terrain data…");
 
-  const rawGrid = await timedAsync("escena: esperar elevación/satélite", () => elevPromise);
+  const rawOriginal = await timedAsync("escena: esperar elevación/satélite", () => elevPromise);
+  // Celdas basura del DEM (p. ej. −1857 m en plena ciudad) → fosos enormes tras densificar/aplanar.
+  const { grid: rawGridMaybe, fixed: despiked } = despikeGrid(rawOriginal);
+  const rawGrid = rawGridMaybe ?? null;
+  if (despiked.length) dlog.warn(`DEM: ${despiked.length} celdas atípicas corregidas (mediana de vecinas): ${despiked.slice(0, 20).map((f) => `[${f.i},${f.j}] ${f.from.toFixed(0)}→${f.to.toFixed(0)}`).join(" ")}`);
   let roadProfiles: RoadProfile[] = [];
   let flattenStats: FlattenStats | undefined;
   let flattenError: string | undefined;
@@ -991,7 +1003,9 @@ export async function buildCityMeshes(
     },
     heightGrid: grid,
     debug: {
-      rawGrid,
+      rawGrid: rawOriginal,
+      despiked,
+      roadsClipped: { clipped: clip.clipped, dropped: clip.dropped },
       flattenStats,
       flattenError,
       roadProfiles,
