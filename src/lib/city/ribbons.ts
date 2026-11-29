@@ -15,6 +15,8 @@ export type RibbonResult = {
   count: number;
   /** altura de la calzada en (x,z) o null */
   ribbonAt: (x: number, z: number) => number | null;
+  /** extremos de calzada con su cota final (para empalmar puentes/túneles) */
+  anchors?: { x: number; z: number; y: number }[];
 };
 
 type Extent = { minX: number; maxX: number; minZ: number; maxZ: number };

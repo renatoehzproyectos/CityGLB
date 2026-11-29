@@ -78,6 +78,12 @@ export function roadSpec(cls: string, sub: string | undefined, surfaceTag: strin
   const base = { surface, rank, color: SURF[surface], curb: 0, sidewalk: 0, oneway: false, shoulder: 0, center: "none" as CenterLine, edgeLines: false, laneLines: false, marked: false };
   const linkish = sub === "link";
 
+  if (linkish && rank >= 2) {
+    // rampa / enlace: un sentido, 1–2 carriles, solo bordes
+    const lanes = width >= 8 ? 2 : 1, laneW = Math.min(3.5, width / lanes);
+    return { ...base, lanes, laneW, oneway: true, shoulder: Math.max(0, (width - lanes * laneW) / 2), edgeLines: true, laneLines: lanes > 1, marked: surface === "asphalt" || surface === "concrete" };
+  }
+
   if (cls === "motorway") {
     const laneW = 3.5;
     const lanes = Math.max(2, Math.min(5, Math.round((width - 2.4) / laneW)));
@@ -124,4 +130,10 @@ export function pathStyle(cls: string, sub: string | undefined, surfaceTag: stri
   if (cls === "path" || cls === "bridleway") return { width: 1.2, color: s === "paving" || s === "asphalt" || s === "concrete" ? [0.55, 0.53, 0.5] : [0.5, 0.4, 0.3], lift: 0.04, kind: "path" };
   // footway / sidewalk
   return { width: sub === "sidewalk" || cls === "sidewalk" ? 1.7 : 1.9, color: s === "dirt" || s === "gravel" ? [0.55, 0.47, 0.36] : [0.68, 0.67, 0.64], lift: 0.04, kind: "footway" };
+}
+
+/** Calzada de un solo sentido (doble calzada detectada): sin eje, con divisiones de carril y bordes; sin aceras. */
+export function asOneway(s: RoadSpec, width: number): RoadSpec {
+  const lanes = Math.max(1, Math.round((width - 1.2) / s.laneW));
+  return { ...s, oneway: true, lanes, shoulder: Math.max(0, (width - lanes * s.laneW) / 2), center: "none", edgeLines: true, laneLines: lanes > 1, sidewalk: 0, curb: 0 };
 }

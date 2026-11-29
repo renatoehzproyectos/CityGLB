@@ -17,7 +17,7 @@ export function attachLandData(data: CityData, land: LandResponse): void {
   data.roads = (land.roads ?? [])
     .map((r) => ({
       cls: r.c,
-      width: r.w && r.c !== "rail" ? Math.max(roadWidth(r.c) * 0.6, Math.min(r.w, roadWidth(r.c) * 2.2)) : roadWidth(r.c),
+      width: r.w && r.c !== "rail" ? Math.max(roadWidth(r.c, r.sc) * 0.6, Math.min(r.w, roadWidth(r.c, r.sc) * 2.2)) : roadWidth(r.c, r.sc),
       realWidth: r.w,
       sub: r.sc,
       surface: r.sf,

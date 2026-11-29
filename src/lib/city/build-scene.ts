@@ -860,6 +860,7 @@ export async function buildCityMeshes(
   }
   let ribbonsObj: THREE.Object3D | undefined;
   let ribbonAtFn: ((x: number, z: number) => number | null) | undefined;
+  let roadAnchors: { x: number; z: number; y: number }[] = [];
   if (roadProfiles.length) {
     try {
       onProgress?.(0.9, "Leveling roads…");
@@ -875,6 +876,7 @@ export async function buildCityMeshes(
       if (rb) {
         ribbonsObj = rb.group;
         ribbonAtFn = rb.ribbonAt;
+        roadAnchors = rb.anchors ?? [];
         group.add(rb.group);
         rb.group.traverse((o) => {
           const m = o as THREE.Mesh;
@@ -892,7 +894,7 @@ export async function buildCityMeshes(
     try {
       onProgress?.(0.92, "Building bridges…");
       bridgeList = collectBridges(data);
-      const b = timed("buildBridges", () => buildBridges(bridgeList, groundAt, tunnelPlans.flatMap((pl) => [{ x: pl.P[0][0], z: pl.P[0][1], y: pl.f[0] + 0.03 }, { x: pl.P[pl.P.length - 1][0], z: pl.P[pl.P.length - 1][1], y: pl.f[pl.f.length - 1] + 0.03 }])));
+      const b = timed("buildBridges", () => buildBridges(bridgeList, groundAt, [...tunnelPlans.flatMap((pl) => [{ x: pl.P[0][0], z: pl.P[0][1], y: pl.f[0] + 0.03 }, { x: pl.P[pl.P.length - 1][0], z: pl.P[pl.P.length - 1][1], y: pl.f[pl.f.length - 1] + 0.03 }]), ...roadAnchors]));
       if (b) {
         bridgesObj = b.group;
         deckAt = b.deckAt;

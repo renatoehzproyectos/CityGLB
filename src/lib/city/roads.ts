@@ -5,7 +5,8 @@
 import type { RoadFeature } from "./types";
 
 /** Ancho total estimado de la calzada (m) según la clase de Overture. */
-export function roadWidth(cls: string): number {
+export function roadWidth(cls: string, sub?: string): number {
+  if (sub === "link" && ["motorway", "trunk", "primary", "secondary", "tertiary"].includes(cls)) return cls === "motorway" || cls === "trunk" ? 6.5 : cls === "primary" ? 6 : 5.5; // rampas/enlaces: 1–2 carriles
   switch (cls) {
     case "motorway": return 13;
     case "trunk": return 11;

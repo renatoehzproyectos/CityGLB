@@ -53,7 +53,7 @@ export function miterScale(P: [number, number][], i: number): number {
  * @param w ancho de la línea (m)
  * @param dash [trazo, hueco] en m, o null para continua
  */
-function line(F: Frame[], P: [number, number][], off: number, w: number, dash: [number, number] | null, lift: number, color: RGB, quad: QuadSink): void {
+function line(F: Frame[], P: [number, number][], off: number, w: number, dash: [number, number] | null, lift: number, color: RGB, quad: QuadSink, lo = 0, hi = Infinity): void {
   const at = (i: number, t: number, j: number, o: number): V3 => {
     // punto interpolado entre F[i] y F[j] (t 0..1) con desfase lateral o
     const A = F[i], B = F[j];
@@ -71,10 +71,10 @@ function line(F: Frame[], P: [number, number][], off: number, w: number, dash: [
   for (let i = 0; i < F.length - 1; i++) {
     const s0 = F[i].s, s1 = F[i + 1].s, L = s1 - s0;
     if (L < 1e-6) continue;
-    if (!dash) { emit(i, 0, 1); continue; }
+    if (!dash) { const a = Math.max(s0, lo), b = Math.min(s1, hi); if (b > a) emit(i, (a - s0) / L, (b - s0) / L); continue; }
     const period = dash[0] + dash[1];
     for (let k = Math.floor(s0 / period); k * period < s1; k++) {
-      const a = Math.max(s0, k * period), b = Math.min(s1, k * period + dash[0]);
+      const a = Math.max(s0, k * period, lo), b = Math.min(s1, k * period + dash[0], hi);
       if (b > a) emit(i, (a - s0) / L, (b - s0) / L);
     }
   }
@@ -85,6 +85,9 @@ export type MarkOpts = {
   half: number;
   /** altura sobre la superficie (m) */
   lift: number;
+  /** metros sin pintar al inicio / final (cruces: las marcas no atraviesan la intersección) */
+  trimStart?: number;
+  trimEnd?: number;
 };
 
 /** Pinta eje, divisiones de carril y bordes según la especificación de la vía. */
@@ -92,28 +95,28 @@ export function paintRoad(P: [number, number][], y: (i: number) => number, spec:
   if (!spec.marked || P.length < 2) return;
   const F = frames(P, y);
   const { half, lift } = opts;
+  const lo = opts.trimStart ?? 0, hi = F[F.length - 1].s - (opts.trimEnd ?? 0);
+  if (hi - lo < 2) return;
+  const ln = (off: number, w: number, dash: [number, number] | null, color: RGB) => line(F, P, off, w, dash, lift, color, quad, lo, hi);
   const lw = spec.laneW, totalW = spec.lanes * lw;
   const edgeW = spec.rank >= 5 ? 0.2 : 0.14;
 
   if (spec.edgeLines) {
-    // el borde queda donde terminan los carriles; si no hay banquina, pegado al borde de la calzada
     const e = Math.min(totalW / 2, half - 0.28);
-    for (const sd of [-1, 1]) line(F, P, sd * e, edgeW, null, lift, WHITE, quad);
+    for (const sd of [-1, 1]) ln(sd * e, edgeW, null, WHITE);
   }
   if (spec.laneLines) {
     if (spec.oneway) {
-      for (let k = 1; k < spec.lanes; k++) line(F, P, (k - spec.lanes / 2) * lw, 0.12, [3, 9], lift, WHITE, quad);
+      for (let k = 1; k < spec.lanes; k++) ln((k - spec.lanes / 2) * lw, 0.12, [3, 9], WHITE);
     } else {
       const perDir = Math.floor(spec.lanes / 2);
-      for (let k = 1; k < perDir; k++) for (const sd of [-1, 1]) line(F, P, sd * k * lw, 0.12, [3, 9], lift, WHITE, quad);
+      for (let k = 1; k < perDir; k++) for (const sd of [-1, 1]) ln(sd * k * lw, 0.12, [3, 9], WHITE);
     }
   }
   if (!spec.oneway) {
-    if (spec.center === "double") {
-      line(F, P, -0.13, 0.1, null, lift, YELLOW, quad);
-      line(F, P, 0.13, 0.1, null, lift, YELLOW, quad);
-    } else if (spec.center === "solid") line(F, P, 0, 0.12, null, lift, YELLOW, quad);
-    else if (spec.center === "dashed") line(F, P, 0, 0.12, [3, 6], lift, YELLOW, quad);
+    if (spec.center === "double") { ln(-0.13, 0.1, null, YELLOW); ln(0.13, 0.1, null, YELLOW); }
+    else if (spec.center === "solid") ln(0, 0.12, null, YELLOW);
+    else if (spec.center === "dashed") ln(0, 0.12, [3, 6], YELLOW);
   }
 }
 

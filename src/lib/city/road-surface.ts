@@ -15,7 +15,7 @@ import type { RoadProfile } from "./flatten";
 import type { RoadFeature } from "./types";
 import { buildRibbons, type RibbonResult } from "./ribbons";
 import { frames, miterScale, paintRoad, zebra, type QuadSink, type V3 } from "./road-marks";
-import { CURB_H, isCarriageway, pathStyle, rankBias, roadSpec, type RGB, type RoadSpec } from "./road-spec";
+import { CURB_H, asOneway, isCarriageway, pathStyle, rankBias, roadSpec, type RGB, type RoadSpec } from "./road-spec";
 
 type Extent = { minX: number; maxX: number; minZ: number; maxZ: number };
 const CELL = 24;
@@ -95,6 +95,12 @@ class Bucket {
     const i = this.vert(...a, k); this.vert(...b, k); this.vert(...c, k); this.vert(...d, k);
     this.idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
   }
+  /** disco plano (relleno de cruce) */
+  fan(cx: number, y: number, cz: number, r: number, c: RGB, n = 20) {
+    const o = this.vert(cx, y, cz, c);
+    for (let k = 0; k < n; k++) this.vert(cx + Math.cos((k / n) * Math.PI * 2) * r, y, cz + Math.sin((k / n) * Math.PI * 2) * r, c);
+    for (let k = 0; k < n; k++) this.idx.push(o, o + 1 + ((k + 1) % n), o + 1 + k);
+  }
   get empty() { return this.idx.length === 0; }
   mesh(name: string, mat: THREE.Material, shadow = true): THREE.Mesh {
     const geo = new THREE.BufferGeometry();
@@ -120,16 +126,112 @@ export type RoadSurfaceOpts = {
 };
 
 export function buildRoadSurfaces(
-  profiles: RoadProfile[],
+  profilesIn: RoadProfile[],
   roads: RoadFeature[],
   extent: Extent,
   terrainMat: THREE.Material,
   groundAt: ((x: number, z: number) => number) | null,
 ): RibbonResult | null {
-  if (!profiles.length) return null;
+  if (!profilesIn.length) return null;
+  // copia: se ajustan las cotas para empalmar calles en los cruces (no se muta la entrada)
+  const profiles: RoadProfile[] = profilesIn.map((p) => ({ ...p, y: p.y.slice() }));
   const specs: RoadSpec[] = profiles.map((p) => roadSpec(p.cls, p.sub, p.surface, p.width));
   const jit = (pi: number) => hash01(pi + 1) * 0.006; // evita coplanaridad entre vías del mismo rango
   const biasOf = (pi: number) => rankBias(specs[pi].rank) + jit(pi);
+
+  // ---- 1) doble calzada: calles paralelas de la misma clase a ambos lados de una mediana → un sentido cada una ----
+  {
+    type P = { x: number; z: number; tx: number; tz: number; pi: number; y: number };
+    const g = new Map<string, P[]>();
+    profiles.forEach((pr, pi) => pr.pts.forEach(([x, z], i) => {
+      const a = pr.pts[Math.max(0, i - 1)], b = pr.pts[Math.min(pr.pts.length - 1, i + 1)];
+      const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1;
+      const k = `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`, e = g.get(k);
+      const item = { x, z, tx: dx / l, tz: dz / l, pi, y: pr.y[i] };
+      if (e) e.push(item); else g.set(k, [item]);
+    }));
+    profiles.forEach((pr, pi) => {
+      const s0 = specs[pi];
+      if (s0.rank < 2 || s0.rank > 5 || pr.sub === "link" || s0.oneway) return;
+      let hit = 0, tot = 0;
+      for (let i = 0; i < pr.pts.length; i += 2) {
+        const [x, z] = pr.pts[i];
+        const a = pr.pts[Math.max(0, i - 1)], b = pr.pts[Math.min(pr.pts.length - 1, i + 1)];
+        const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1, tx = dx / l, tz = dz / l;
+        tot++;
+        let found = false;
+        const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
+        search: for (let ax = -1; ax <= 1; ax++) for (let az = -1; az <= 1; az++) {
+          for (const q of g.get(`${cx + ax},${cz + az}`) ?? []) {
+            if (q.pi === pi || profiles[q.pi].cls !== pr.cls) continue;
+            if (Math.abs(tx * q.tx + tz * q.tz) < 0.94 || Math.abs(q.y - pr.y[i]) > 3) continue;
+            const lateral = Math.abs((q.x - x) * -tz + (q.z - z) * tx), need = (pr.width + profiles[q.pi].width) / 2;
+            if (lateral >= need - 0.6 && lateral <= need + 22) { found = true; break search; }
+          }
+        }
+        if (found) hit++;
+      }
+      if (tot && hit / tot >= 0.45) specs[pi] = asOneway(s0, pr.width);
+    });
+  }
+
+  // ---- 2) cruces: extremos que coinciden se agrupan; sus cotas se igualan y el cambio se reparte a lo largo de cada calle ----
+  type Cl = { x: number; z: number; ends: { pi: number; start: boolean }[] };
+  const clusters: Cl[] = [];
+  const endCl: [number, number][] = profiles.map(() => [-1, -1]);
+  {
+    const CT = 2.5, cg = new Map<string, number[]>();
+    profiles.forEach((pr, pi) => ([true, false] as const).forEach((start) => {
+      const p = start ? pr.pts[0] : pr.pts[pr.pts.length - 1];
+      const cx = Math.floor(p[0] / 8), cz = Math.floor(p[1] / 8);
+      let best = -1, bd = CT;
+      for (let ax = -1; ax <= 1; ax++) for (let az = -1; az <= 1; az++) for (const ci of cg.get(`${cx + ax},${cz + az}`) ?? []) {
+        const d = Math.hypot(clusters[ci].x - p[0], clusters[ci].z - p[1]);
+        if (d < bd) { bd = d; best = ci; }
+      }
+      if (best < 0) {
+        best = clusters.length;
+        clusters.push({ x: p[0], z: p[1], ends: [] });
+        const k = `${cx},${cz}`, a = cg.get(k); if (a) a.push(best); else cg.set(k, [best]);
+      }
+      const c = clusters[best];
+      c.x += (p[0] - c.x) / (c.ends.length + 1); c.z += (p[1] - c.z) / (c.ends.length + 1);
+      c.ends.push({ pi, start });
+      endCl[pi][start ? 0 : 1] = best;
+    }));
+    const endY = (e: { pi: number; start: boolean }) => (e.start ? profiles[e.pi].y[0] : profiles[e.pi].y[profiles[e.pi].y.length - 1]);
+    const deltas: { pi: number; start: boolean; d: number }[] = [];
+    for (const c of clusters) {
+      if (c.ends.length < 2) continue;
+      const ys = c.ends.map(endY), mean = ys.reduce((a, b) => a + b, 0) / ys.length;
+      if (Math.max(...ys) - Math.min(...ys) > 4) continue; // otro nivel (paso a distinto nivel): no se une
+      c.ends.forEach((e, k) => deltas.push({ pi: e.pi, start: e.start, d: Math.max(-1.2, Math.min(1.2, mean - ys[k])) }));
+    }
+    for (const { pi, start, d } of deltas) {
+      const pr = profiles[pi], n = pr.pts.length;
+      let tot = 0;
+      for (let i = 1; i < n; i++) tot += Math.hypot(pr.pts[i][0] - pr.pts[i - 1][0], pr.pts[i][1] - pr.pts[i - 1][1]);
+      const T = Math.max(1, Math.min(40, tot / 2));
+      let sAcc = 0;
+      const sAt: number[] = [0];
+      for (let i = 1; i < n; i++) { sAcc += Math.hypot(pr.pts[i][0] - pr.pts[i - 1][0], pr.pts[i][1] - pr.pts[i - 1][1]); sAt.push(sAcc); }
+      for (let i = 0; i < n; i++) {
+        const dist = start ? sAt[i] : tot - sAt[i];
+        pr.y[i] += d * Math.max(0, 1 - dist / T);
+      }
+    }
+  }
+  const halfOf = (pi: number) => profiles[pi].width / 2;
+  const clusterR = (c: Cl) => Math.max(...c.ends.map((e) => halfOf(e.pi))) + (c.ends.length >= 3 ? 0.4 : 0);
+  /** extremo de calle en un cruce de 3+ calles → radio de la intersección, si no 0 */
+  const junctionR = (pi: number, k: 0 | 1) => { const c = clusters[endCl[pi][k]]; return c && c.ends.length >= 3 ? clusterR(c) : 0; };
+  const jgrid = new Map<string, Cl[]>();
+  for (const c of clusters) if (c.ends.length >= 3) { const k = `${Math.floor(c.x / CELL)},${Math.floor(c.z / CELL)}`, a = jgrid.get(k); if (a) a.push(c); else jgrid.set(k, [c]); }
+  const inJunction = (x: number, z: number, extra: number) => {
+    const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
+    for (let ax = -1; ax <= 1; ax++) for (let az = -1; az <= 1; az++) for (const c of jgrid.get(`${cx + ax},${cz + az}`) ?? []) if (Math.hypot(c.x - x, c.z - z) < clusterR(c) + extra) return true;
+    return false;
+  };
 
   // índice espacial de calzadas (segmento con cota final = perfil + desfase)
   const index = new Map<string, Seg[]>();
@@ -210,7 +312,7 @@ export function buildRoadSurfaces(
     for (let i = 0; i < n - 1; i++) B.quad(L[i], R[i], R[i + 1], L[i + 1], baseCol);
 
     // marcas viales
-    paintRoad(pr.pts, yy, spec, { half, lift: 0.012 }, markQuad);
+    paintRoad(pr.pts, yy, spec, { half, lift: 0.012, trimStart: junctionR(pi, 0) ? junctionR(pi, 0) + 1 : 0, trimEnd: junctionR(pi, 1) ? junctionR(pi, 1) + 1 : 0 }, markQuad);
 
     // aceras y bordillos
     if (spec.sidewalk > 0) {
@@ -225,6 +327,9 @@ export function buildRoadSurfaces(
           const [mx0, mz0] = mid(i), [mx1, mz1] = mid(i + 1);
           // hueco en el cruce con otra calle (rebaje) y no duplicar una acera ya mapeada
           if (insideRoad(mx0, mz0, 0.4, pi) || insideRoad(mx1, mz1, 0.4, pi)) continue;
+          { const q0 = edge(i, half + spec.sidewalk, 0), q1 = edge(i + 1, half + spec.sidewalk, 0), r0 = edge(i, half, 0), r1 = edge(i + 1, half, 0);
+            if (insideRoad(q0[0], q0[2], 0.2, pi) || insideRoad(q1[0], q1[2], 0.2, pi) || insideRoad(r0[0], r0[2], -0.1, pi) || insideRoad(r1[0], r1[2], -0.1, pi)) continue; }
+          if (inJunction(mx0, mz0, spec.sidewalk + 0.8) || inJunction(mx1, mz1, spec.sidewalk + 0.8)) continue;
           if (nearMappedWalk(mx0, mz0, 1.6) || nearMappedWalk(mx1, mz1, 1.6)) continue;
           const o0 = half, o1 = half + spec.sidewalk;
           const sc = shade([0.78, 0.77, 0.74], 0.94 + hash01(pi * 9 + i) * 0.1);
@@ -241,6 +346,21 @@ export function buildRoadSurfaces(
       }
     }
     count++;
+  });
+
+  // ---------- relleno de cruces y empalmes: sin huecos en cuñas/curvas, cota única ----------
+  for (const c of clusters) {
+    if (c.ends.length < 2) continue;
+    const top = c.ends.reduce((a, b) => (specs[b.pi].rank > specs[a.pi].rank || (specs[b.pi].rank === specs[a.pi].rank && halfOf(b.pi) > halfOf(a.pi)) ? b : a));
+    const ys = c.ends.map((e) => (e.start ? profiles[e.pi].y[0] : profiles[e.pi].y[profiles[e.pi].y.length - 1]));
+    if (Math.max(...ys) - Math.min(...ys) > 1.5) continue;
+    const sp = specs[top.pi], y = ys.reduce((a, b) => a + b, 0) / ys.length + biasOf(top.pi) + 0.003;
+    bucketFor(sp).fan(c.x, y, c.z, clusterR(c), shade(sp.color, 0.9 + hash01(top.pi * 3.7) * 0.2));
+  }
+  const anchors: { x: number; z: number; y: number }[] = [];
+  profiles.forEach((pr, pi) => {
+    const n = pr.pts.length;
+    anchors.push({ x: pr.pts[0][0], z: pr.pts[0][1], y: pr.y[0] + biasOf(pi) }, { x: pr.pts[n - 1][0], z: pr.pts[n - 1][1], y: pr.y[n - 1] + biasOf(pi) });
   });
 
   // ---------- sendas y pasos de cebra (vías mapeadas que no son calzada) ----------
@@ -328,5 +448,5 @@ export function buildRoadSurfaces(
     return best;
   };
   group.userData.roadStats = { roads: count, sidewalkQuads: sidewalks };
-  return { group, count, ribbonAt };
+  return { group, count, ribbonAt, anchors };
 }
