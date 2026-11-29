@@ -381,6 +381,11 @@ export function buildTunnels(plans: TunnelPlan[], ctx: TunnelCtx = {}): TunnelRe
       const WING = 6.5, SPLAY = 3.2, top = H + ROOF + 0.9;
       for (const sd of [-1, 1]) {
         const lat0 = sd * (half + FR);
+        // sin ladera detrás (boca en el borde de un valle o junto a un puente) el muro de ala queda como un pico en el aire
+        if (gAt) {
+          const tip = sh(lat0 + sd * SPLAY, 0, HOOD + WING), root = sh(lat0, 0, HOOD);
+          if (gAt(tip[0], tip[2]) < f[i] - 0.5 || gAt(root[0], root[2]) < f[i] - 0.5) continue;
+        }
         quad(lit, sh(lat0, 0, HOOD), sh(lat0, top, HOOD), sh(lat0 + sd * SPLAY, 0.7, HOOD + WING), sh(lat0 + sd * SPLAY, 0, HOOD + WING), CONC);
         quad(lit, sh(lat0, top, HOOD), sh(lat0 + sd * 0.4, top, HOOD), sh(lat0 + sd * (SPLAY + 0.4), 0.7, HOOD + WING), sh(lat0 + sd * SPLAY, 0.7, HOOD + WING), CONC);
       }

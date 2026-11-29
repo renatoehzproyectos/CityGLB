@@ -211,9 +211,9 @@ export function flattenTerrain(src: HeightGrid, data: CityData): { grid: HeightG
     for (let k = 0; k < r.pts.length - 1; k++) totalLen += Math.hypot(r.pts[k + 1][0] - r.pts[k][0], r.pts[k + 1][1] - r.pts[k][1]);
   }
   const baseStep = Math.max(sp, 2.5, totalLen / 60000); // tope ≈ 60k muestras de calzada
+  const items: { S: [number, number][]; p: number[]; width: number; cls: string }[] = [];
   for (const r of data.roads ?? []) {
     if (r.bridge || r.tunnel || r.width < 3 || r.cls === "rail") continue; // puentes/túneles: fases 3-4
-    const half = r.width / 2;
     const S: [number, number][] = [];
     let next = 0;
     for (let k = 0; k < r.pts.length - 1; k++) {
@@ -238,7 +238,91 @@ export function flattenTerrain(src: HeightGrid, data: CityData): { grid: HeightG
     // la cinta no puede quedar colgada: el suavizado promedia barrancos/orillas (extremos junto a puentes y cauces)
     // y dejaba tramos hasta 11 m sobre el suelo. Se limita a +2.5 m sobre la estimación de suelo local.
     for (let i = 0; i < p.length; i++) p[i] = Math.min(p[i], hAt(S[i][0], S[i][1]) + 2.5);
-    profiles.push({ pts: S, y: p, width: r.width, cls: r.cls });
+    items.push({ S, p, width: r.width, cls: r.cls });
+  }
+
+  // 4b) Calzadas PARALELAS y casi pegadas (doble calzada, carriles separados en OSM a 1-3 m): se igualan sus alturas
+  //     y se ensanchan las cintas para que no quede una franja de terreno/escalón entre ellas. Solo se consideran
+  //     vecinas las que van en la misma dirección (cruces e intersecciones no se tocan) y con cotas parecidas
+  //     (< 4 m: un paso a distinto nivel no se fusiona).
+  {
+    const CELLH = 14, MAXGAP = 3.5;
+    const tans = items.map((it) => it.S.map((_, k) => {
+      const a = it.S[Math.max(0, k - 1)], b = it.S[Math.min(it.S.length - 1, k + 1)];
+      const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1;
+      return [dx / l, dz / l] as [number, number];
+    }));
+    const hash = new Map<string, { it: number; k: number }[]>();
+    items.forEach((it, ii) => it.S.forEach(([x, z], k) => {
+      const key = `${Math.floor(x / CELLH)},${Math.floor(z / CELLH)}`;
+      const a = hash.get(key); if (a) a.push({ it: ii, k }); else hash.set(key, [{ it: ii, k }]);
+    }));
+    const neigh = (ii: number, k: number, y: number[][]) => {
+      const it = items[ii], [x, z] = it.S[k], best = new Map<number, { y: number; gap: number; d: number; x: number; z: number }>();
+      const cx = Math.floor(x / CELLH), cz = Math.floor(z / CELLH);
+      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+        const a = hash.get(`${cx + dx},${cz + dz}`);
+        if (!a) continue;
+        for (const e of a) {
+          if (e.it === ii) continue;
+          const ot = items[e.it], [ox, oz] = ot.S[e.k];
+          const d = Math.hypot(ox - x, oz - z), gap = d - (it.width + ot.width) / 2;
+          if (gap > MAXGAP) continue;
+          if (Math.abs(tans[ii][k][0] * tans[e.it][e.k][0] + tans[ii][k][1] * tans[e.it][e.k][1]) < 0.9) continue;
+          if (Math.abs(y[e.it][e.k] - y[ii][k]) > 4) continue;
+          const cur = best.get(e.it);
+          if (!cur || d < cur.d) best.set(e.it, { y: y[e.it][e.k], gap, d, x: ox, z: oz }); // solo el punto MÁS CERCANO de cada vía vecina: promedio simétrico
+        }
+      }
+      return [...best.values()];
+    };
+    const Y = items.map((it) => it.p.slice());
+    const touched = items.map((it) => new Array<boolean>(it.S.length).fill(false));
+    for (let iter = 0; iter < 4; iter++) {
+      const next = Y.map((a) => a.slice());
+      items.forEach((it, ii) => it.S.forEach((_, k) => {
+        const nb = neigh(ii, k, Y);
+        if (!nb.length) return;
+        touched[ii][k] = true;
+        next[ii][k] = (Y[ii][k] + nb.reduce((s2, e) => s2 + e.y, 0)) / (1 + nb.length);
+      }));
+      for (let ii = 0; ii < Y.length; ii++) Y[ii] = next[ii];
+    }
+    const grow = items.map(() => 0);
+    items.forEach((it, ii) => {
+      const cnt = touched[ii].filter(Boolean).length;
+      if (!cnt) return;
+      // suavizado corto para que el cambio no deje escalones donde acaba el tramo paralelo
+      const win = Math.max(1, Math.round(6 / baseStep));
+      for (let pass = 0; pass < 2; pass++) {
+        const q = Y[ii].slice();
+        for (let i = 0; i < q.length; i++) {
+          if (!touched[ii][Math.max(0, i - win)] && !touched[ii][Math.min(q.length - 1, i + win)] && !touched[ii][i]) continue;
+          let sum = 0, c = 0;
+          for (let k = Math.max(0, i - win); k <= Math.min(q.length - 1, i + win); k++) { sum += q[k]; c++; }
+          Y[ii][i] = sum / c;
+        }
+      }
+      // tope "sin colgar": en tramos paralelos el mismo para ambas (suelo más alto de la pareja), para que sigan iguales
+      for (let i = 0; i < it.p.length; i++) {
+        let g0 = hAt(it.S[i][0], it.S[i][1]);
+        if (touched[ii][i]) for (const e of neigh(ii, i, Y)) g0 = Math.max(g0, hAt(e.x, e.z));
+        it.p[i] = Math.min(Y[ii][i], g0 + 2.5);
+      }
+      // ensanche: si buena parte de la vía tiene vecina paralela, cada lado cubre la mitad del hueco (máx 1.8 m)
+      if (cnt / it.S.length >= 0.3) {
+        let maxGap = 0;
+        it.S.forEach((_, k) => { for (const e of neigh(ii, k, Y)) if (e.gap > 0.05 && e.gap > maxGap) maxGap = e.gap; });
+        if (maxGap > 0) grow[ii] = 2 * Math.min(1.8, maxGap / 2 + 0.15);
+      }
+    });
+    items.forEach((it, ii) => { it.width += grow[ii]; }); // al final: así el ensanche es simétrico entre las dos vías
+  }
+
+  for (const it of items) {
+    const { S, p } = it;
+    const half = it.width / 2;
+    profiles.push({ pts: S, y: p, width: it.width, cls: it.cls });
     // los triángulos que cubren el borde de la cinta tienen vértices hasta ~1.41 celdas lejos: todos deben quedar bajo ella
     const hard = half + 1.45 * sp + 0.3;
     const reach = hard + 30;
