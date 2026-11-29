@@ -22,6 +22,7 @@ export function StudioShell() {
   const setReady = useStudio((s) => s.setReady);
   const setMeshError = useStudio((s) => s.setMeshError);
   const [exportFn, setExportFn] = useState<(() => Promise<void>) | null>(null);
+  const [dumpFn, setDumpFn] = useState<(() => Promise<number>) | null>(null);
 
   const showModel = view === "model";
   const isLoading = status === "fetching" || status === "meshing";
@@ -42,7 +43,7 @@ export function StudioShell() {
 
         <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[320px_minmax(0,1fr)]">
           <aside className="order-2 min-h-0 max-h-[46vh] border-t border-border lg:order-1 lg:max-h-none lg:border-r lg:border-t-0">
-            <ControlPanel exportFn={exportFn} />
+            <ControlPanel exportFn={exportFn} dumpFn={dumpFn} />
           </aside>
 
           <main className="relative order-1 min-h-0 min-w-0 lg:order-2">
@@ -63,6 +64,7 @@ export function StudioShell() {
                 onReady={setReady}
                 onError={setMeshError}
                 onExportReady={setExportFn}
+                onDumpReady={setDumpFn}
               />
             </div>
 

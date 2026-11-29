@@ -1,4 +1,4 @@
-import { Bug, Download, LoaderCircle, MapPinned, RotateCw, Search } from "lucide-react";
+import { Bug, Download, FileText, LoaderCircle, MapPinned, RotateCw, Search } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -16,9 +16,10 @@ import { currentSpanLabel, useStudio } from "@/store/studio";
 
 type Props = {
   exportFn: (() => Promise<void>) | null;
+  dumpFn?: (() => Promise<number>) | null;
 };
 
-export function ControlPanel({ exportFn }: Props) {
+export function ControlPanel({ exportFn, dumpFn }: Props) {
   const bbox = useStudio((s) => s.bbox);
   const boxSizeM = useStudio((s) => s.boxSizeM);
   const placeName = useStudio((s) => s.placeName);
@@ -49,6 +50,7 @@ export function ControlPanel({ exportFn }: Props) {
   const setBoxSizeM = useStudio((s) => s.setBoxSizeM);
 
   const [busyExport, setBusyExport] = useState(false);
+  const [busyDump, setBusyDump] = useState(false);
   const busy = status === "fetching" || status === "meshing";
   const warn = validateBBox(bbox);
   const { width, depth } = bboxSizeMeters(bbox);
@@ -69,6 +71,19 @@ export function ControlPanel({ exportFn }: Props) {
       toast.error(err instanceof Error ? err.message : "Export failed.");
     } finally {
       setBusyExport(false);
+    }
+  };
+
+  const onDump = async () => {
+    if (!dumpFn) return;
+    setBusyDump(true);
+    try {
+      const bytes = await dumpFn();
+      toast.success(`TXT descargado (${(bytes / 1048576).toFixed(1)} MB)`);
+    } catch (err) {
+      toast.error(`No se pudo generar el TXT: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusyDump(false);
     }
   };
 
@@ -366,6 +381,10 @@ export function ControlPanel({ exportFn }: Props) {
               GLB
             </Button>
           </div>
+          <Button type="button" variant="secondary" className="w-full" disabled={!dumpFn || busyDump} onClick={() => void onDump()}>
+            {busyDump ? <LoaderCircle className="animate-spin" /> : <FileText />}
+            TXT (datos completos)
+          </Button>
           <Button type="button" variant="ghost" size="sm" className="w-full text-xs text-subtle" onClick={() => void onCopyDebug()}>
             <Bug />
             Copy debug log

@@ -35,6 +35,8 @@ type Props = {
   onReady: (stats: CityStats) => void;
   onError: (message: string) => void;
   onExportReady: (exportFn: (() => Promise<void>) | null) => void;
+  /** Descarga el volcado .txt completo; resuelve con el tamaño en bytes. */
+  onDumpReady?: (dumpFn: (() => Promise<number>) | null) => void;
   className?: string;
 };
 
@@ -46,6 +48,7 @@ export function CityViewer({
   onReady,
   onError,
   onExportReady,
+  onDumpReady,
   className,
 }: Props) {
   const realisticRef = useRef(realistic);
@@ -57,6 +60,8 @@ export function CityViewer({
   const onReadyRef = useRef(onReady);
   const onErrorRef = useRef(onError);
   const onExportReadyRef = useRef(onExportReady);
+  const onDumpReadyRef = useRef(onDumpReady);
+  onDumpReadyRef.current = onDumpReady;
   layersRef.current = layers;
   onReadyRef.current = onReady;
   onErrorRef.current = onError;
@@ -137,6 +142,7 @@ export function CityViewer({
     const host = hostRef.current;
     if (!host || !city) {
       onExportReadyRef.current(null);
+      onDumpReadyRef.current?.(null);
       return;
     }
 
@@ -564,6 +570,19 @@ export function CityViewer({
         const buf = await exportGroupToGlb(group);
         downloadBuffer(buf, filename);
       });
+      onDumpReadyRef.current?.(async () => {
+        const { buildCityDump, cityDumpFilename, downloadDump } = await import("@/lib/city/city-dump");
+        const st = useStudio.getState();
+        const lines = buildCityDump(city, meshes, {
+          "capas visibles": layersRef.current,
+          "satélite": st.satellite,
+          "modo realista": st.realistic,
+          "IA de edificios": st.aiBuildings,
+          "colores de calle": st.streetColors,
+          "tamaño de caja (m)": st.boxSizeM,
+        });
+        return downloadDump(lines, cityDumpFilename(city.placeName));
+      });
 
       cleanup = () => {
         cancelAnimationFrame(raf);
@@ -597,6 +616,7 @@ export function CityViewer({
     return () => {
       dead = true;
       onExportReadyRef.current(null);
+      onDumpReadyRef.current?.(null);
       cleanup();
     };
   }, [city, satellite, realisticKey]);

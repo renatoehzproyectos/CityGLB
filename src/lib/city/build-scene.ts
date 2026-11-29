@@ -10,7 +10,8 @@ import { getCityAssets } from "./prefetch";
 import { MATERIAL_TINT, createFacadeMaterial } from "./facade-materials";
 import { buildWaterMesh } from "./water";
 import { analyzeVegetation } from "./vegetation";
-import { flattenTerrain, type RoadProfile } from "./flatten";
+import { flattenTerrain, type FlattenStats, type RoadProfile } from "./flatten";
+import type { Bridge } from "./bridges";
 import { buildRibbons } from "./ribbons";
 import { applySlopeBlend } from "./terrain-material";
 import { dlog, timed, timedAsync } from "@/lib/debug-log";
@@ -630,6 +631,21 @@ export type CityMeshes = {
   configureWater?: (c: WaterConfig) => void;
   stats: { buildings: number; vertices: number; aiBuildings: number; trees: number; treeModels: number; grassPatches: number; waterBodies: number; bridges: number; tunnels: number; streetBuildings: number; streetMaterials: number };
   heightGrid?: HeightGrid | null;
+  /** Datos intermedios de la generación, solo para el volcado .txt de depuración. */
+  debug?: SceneDebug;
+};
+
+export type SceneDebug = {
+  /** Malla de elevación original (DEM), antes de aplanar / tallar túneles. */
+  rawGrid: HeightGrid | null | undefined;
+  flattenStats?: FlattenStats;
+  flattenError?: string;
+  roadProfiles: RoadProfile[];
+  bridges: Bridge[];
+  tunnelPlans: TunnelPlan[];
+  tunnelError?: string;
+  satellite: { requested: boolean; applied: boolean; width?: number; height?: number };
+  options: { satellite: boolean; realistic?: RealisticOptions };
 };
 
 export type BuildSceneOptions = {
@@ -674,6 +690,10 @@ export async function buildCityMeshes(
 
   const rawGrid = await timedAsync("escena: esperar elevación/satélite", () => elevPromise);
   let roadProfiles: RoadProfile[] = [];
+  let flattenStats: FlattenStats | undefined;
+  let flattenError: string | undefined;
+  let tunnelError: string | undefined;
+  let bridgeList: Bridge[] = [];
   let gridW = rawGrid; // se reasigna (aplanado, túneles); luego se congela en `grid`
   if (rawGrid && cfg.FLATTEN_URBAN) {
     try {
@@ -681,8 +701,10 @@ export async function buildCityMeshes(
       const f = timed("flattenTerrain", () => flattenTerrain(rawGrid, data));
       gridW = f.grid;
       roadProfiles = f.profiles;
+      flattenStats = f.stats;
       console.info("[flatten]", f.stats);
     } catch (e) {
+      flattenError = e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e);
       console.warn("Flatten failed; using raw terrain", e);
     }
   }
@@ -733,6 +755,7 @@ export async function buildCityMeshes(
       gridW = tp.grid;
       tunnelPlans = tp.plans;
     } catch (e) {
+      tunnelError = e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e);
       console.warn("Tunnels planning failed", e);
     }
   }
@@ -847,7 +870,8 @@ export async function buildCityMeshes(
   if (data.roads?.length) {
     try {
       onProgress?.(0.92, "Building bridges…");
-      const b = timed("buildBridges", () => buildBridges(collectBridges(data), groundAt));
+      bridgeList = collectBridges(data);
+      const b = timed("buildBridges", () => buildBridges(bridgeList, groundAt));
       if (b) {
         bridgesObj = b.group;
         deckAt = b.deckAt;
@@ -966,6 +990,22 @@ export async function buildCityMeshes(
       streetMaterials: data.buildings.reduce((n, b) => n + (b.streetMaterial ? 1 : 0), 0),
     },
     heightGrid: grid,
+    debug: {
+      rawGrid,
+      flattenStats,
+      flattenError,
+      roadProfiles,
+      bridges: bridgeList,
+      tunnelPlans,
+      tunnelError,
+      satellite: {
+        requested: wantSatellite,
+        applied: Boolean(satCanvas),
+        width: satCanvas?.width,
+        height: satCanvas?.height,
+      },
+      options: { satellite: wantSatellite, realistic },
+    },
   };
 }
 
