@@ -43,6 +43,12 @@ export type RoadFeature = {
   bridge: boolean;
   tunnel: boolean;
   pts: Ring;
+  /** subclase Overture: sidewalk, crosswalk, link, parking_aisle, driveway, alley… */
+  sub?: string;
+  /** superficie (Overture road_surface): paved, unpaved, gravel, dirt, paving_stones, cobblestone… */
+  surface?: string;
+  /** ancho real (Overture width_rules) en m, cuando existe */
+  realWidth?: number;
 };
 
 export type CityData = {

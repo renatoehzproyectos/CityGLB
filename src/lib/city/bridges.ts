@@ -9,6 +9,8 @@
  */
 import * as THREE from "three";
 import type { CityData, Ring } from "./types";
+import { paintRoad } from "./road-marks";
+import { roadSpec } from "./road-spec";
 
 export type Bridge = { pts: Ring; width: number; cls: string; inferred: boolean };
 /** Perfil REAL generado (cada STEP m) para diagnóstico: se guarda en mesh.userData.profiles. */
@@ -276,6 +278,9 @@ export function buildBridges(bridges: Bridge[], groundAt: ((x: number, z: number
       }
       put({ ax: P[i][0], az: P[i][1], ay: deck[i], bx: P[j][0], bz: P[j][1], by: deck[j], half });
     }
+
+    // marcas viales sobre el tablero (eje, bordes, carriles) según la clase de la vía
+    if (!rail && !ped) paintRoad(P, (i) => deck[i], roadSpec(br.cls, undefined, undefined, br.width), { half: Math.min(half, br.width / 2 + 0.2), lift: 0.03 }, (a, b, c, d, k) => quad(a, b, c, d, k));
 
     // pilas: cada ~22 m donde hay altura libre; nunca junto a los estribos
     const every = Math.max(1, Math.round(22 / STEP));

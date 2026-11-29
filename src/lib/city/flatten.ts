@@ -130,7 +130,7 @@ function distToRing(x: number, z: number, ring: [number, number][]): number {
 
 export type FlattenStats = { cells: number; flatCells: number; pads: number; roadsLeveled: number; spacing: number };
 
-export type RoadProfile = { pts: [number, number][]; y: number[]; width: number; cls: string };
+export type RoadProfile = { pts: [number, number][]; y: number[]; width: number; cls: string; sub?: string; surface?: string };
 
 export function flattenTerrain(src: HeightGrid, data: CityData): { grid: HeightGrid; stats: FlattenStats; profiles: RoadProfile[] } {
   const g = densify(src);
@@ -211,7 +211,7 @@ export function flattenTerrain(src: HeightGrid, data: CityData): { grid: HeightG
     for (let k = 0; k < r.pts.length - 1; k++) totalLen += Math.hypot(r.pts[k + 1][0] - r.pts[k][0], r.pts[k + 1][1] - r.pts[k][1]);
   }
   const baseStep = Math.max(sp, 2.5, totalLen / 60000); // tope ≈ 60k muestras de calzada
-  const items: { S: [number, number][]; p: number[]; width: number; cls: string }[] = [];
+  const items: { S: [number, number][]; p: number[]; width: number; cls: string; sub?: string; surface?: string }[] = [];
   for (const r of data.roads ?? []) {
     if (r.bridge || r.tunnel || r.width < 3 || r.cls === "rail") continue; // puentes/túneles: fases 3-4
     const S: [number, number][] = [];
@@ -238,7 +238,7 @@ export function flattenTerrain(src: HeightGrid, data: CityData): { grid: HeightG
     // la cinta no puede quedar colgada: el suavizado promedia barrancos/orillas (extremos junto a puentes y cauces)
     // y dejaba tramos hasta 11 m sobre el suelo. Se limita a +2.5 m sobre la estimación de suelo local.
     for (let i = 0; i < p.length; i++) p[i] = Math.min(p[i], hAt(S[i][0], S[i][1]) + 2.5);
-    items.push({ S, p, width: r.width, cls: r.cls });
+    items.push({ S, p, width: r.width, cls: r.cls, sub: r.sub, surface: r.surface });
   }
 
   // 4b) Calzadas PARALELAS y casi pegadas (doble calzada, carriles separados en OSM a 1-3 m): se igualan sus alturas
@@ -322,7 +322,7 @@ export function flattenTerrain(src: HeightGrid, data: CityData): { grid: HeightG
   for (const it of items) {
     const { S, p } = it;
     const half = it.width / 2;
-    profiles.push({ pts: S, y: p, width: it.width, cls: it.cls });
+    profiles.push({ pts: S, y: p, width: it.width, cls: it.cls, sub: it.sub, surface: it.surface });
     // los triángulos que cubren el borde de la cinta tienen vértices hasta ~1.41 celdas lejos: todos deben quedar bajo ella
     const hard = half + 1.45 * sp + 0.3;
     const reach = hard + 30;

@@ -25,6 +25,12 @@ export function buildRibbons(
   extent: Extent,
   terrainMat: THREE.Material,
   groundAt?: ((x: number, z: number) => number) | null,
+  opts: {
+    /** solo faldones de tierra (la calzada se dibuja en road-surface.ts) */
+    skirtsOnly?: boolean;
+    /** semiancho extra y desfase vertical del borde donde nace el talud (aceras, jerarquía) */
+    extra?: (pr: RoadProfile, i: number) => { half: number; lift: number };
+  } = {},
 ): RibbonResult | null {
   if (!profiles.length) return null;
   const pos: number[] = [], uv: number[] = [], idx: number[] = [];
@@ -46,11 +52,14 @@ export function buildRibbons(
   };
 
   let count = 0;
-  for (const pr of profiles) {
+  for (let pIdx = 0; pIdx < profiles.length; pIdx++) {
+    const pr = profiles[pIdx];
     const n = pr.pts.length;
-    const half = pr.width / 2 + 0.3; // un poco más ancha que la vía (desfase foto/mapa)
+    const ex = opts.extra?.(pr, pIdx);
+    const half = pr.width / 2 + (ex ? ex.half : 0.3); // un poco más ancha que la vía (desfase foto/mapa)
+    const lift = ex ? ex.lift : 0;
     const base = pos.length / 3;
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < (opts.skirtsOnly ? 0 : n); i++) {
       const a = pr.pts[Math.max(0, i - 1)], b = pr.pts[Math.min(n - 1, i + 1)];
       const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1;
       const nx = -dz / l, nz = dx / l;
@@ -69,7 +78,7 @@ export function buildRibbons(
       const a = pr.pts[Math.max(0, i - 1)], b = pr.pts[Math.min(n - 1, i + 1)];
       const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1;
       const nx = -dz / l, nz = dx / l;
-      const [x, z] = pr.pts[i], y = pr.y[i];
+      const [x, z] = pr.pts[i], y = pr.y[i] + lift;
       for (const sd of [-1, 1]) {
         const ex = x + nx * half * sd, ez = z + nz * half * sd;
         let tEnd = 0;
@@ -90,7 +99,7 @@ export function buildRibbons(
     }
     for (let i = 0; i < n - 1; i++) {
       const a = base + i * 2, b = a + 1, c = a + 2, d = a + 3;
-      idx.push(a, c, b, b, c, d);
+      if (!opts.skirtsOnly) idx.push(a, c, b, b, c, d);
       put({ ax: pr.pts[i][0], az: pr.pts[i][1], ay: pr.y[i], bx: pr.pts[i + 1][0], bz: pr.pts[i + 1][1], by: pr.y[i + 1], half: pr.width / 2 + 0.3 });
     }
     count++;

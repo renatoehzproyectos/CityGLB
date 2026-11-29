@@ -14,6 +14,7 @@ import { clipRoads, despikeGrid, type DespikeFix } from "./despike";
 import { flattenTerrain, type FlattenStats, type RoadProfile } from "./flatten";
 import type { Bridge } from "./bridges";
 import { buildRibbons } from "./ribbons";
+import { buildRoadSurfaces } from "./road-surface";
 import { applySlopeBlend } from "./terrain-material";
 import { dlog, timed, timedAsync } from "@/lib/debug-log";
 import { buildBridges, collectBridges } from "./bridges";
@@ -862,7 +863,15 @@ export async function buildCityMeshes(
   if (roadProfiles.length) {
     try {
       onProgress?.(0.9, "Leveling roads…");
-      const rb = timed("buildRibbons", () => buildRibbons(roadProfiles, data.extent, terrainMat, groundAt));
+      let rb: ReturnType<typeof buildRibbons> = null;
+      if (cfg.PROCEDURAL_ROADS) {
+        try {
+          rb = timed("buildRoadSurfaces", () => buildRoadSurfaces(roadProfiles, data.roads ?? [], data.extent, terrainMat, groundAt));
+        } catch (e) {
+          console.warn("Procedural roads failed; using photo ribbons", e);
+        }
+      }
+      if (!rb) rb = timed("buildRibbons", () => buildRibbons(roadProfiles, data.extent, terrainMat, groundAt));
       if (rb) {
         ribbonsObj = rb.group;
         ribbonAtFn = rb.ribbonAt;

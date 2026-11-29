@@ -483,12 +483,32 @@ export type LandResponse = {
   /** Cobertura del suelo (Overture base/land_cover, derivada de ESA WorldCover a 10 m): forest, grass, shrub, crop… */
   cover: { s: string; r: [number, number][][] }[];
   /** Vías (Overture transportation/segment). c=clase, b=puente, t=túnel, l=polilínea lon/lat */
-  roads: { c: string; b: boolean; t: boolean; l: [number, number][] }[];
+  roads: { c: string; b: boolean; t: boolean; l: [number, number][]; sc?: string; sf?: string; w?: number }[];
 };
 
 const LAND_MAX_VERTS = 40000;
 const COVER_MAX_VERTS = 90000;
 const landCache = new Map<string, { data: LandResponse; expiresAt: number }>();
+
+/** Primera superficie declarada (road_surface: [{value, between?}]). */
+function surfaceOf(v: unknown): string | undefined {
+  if (!Array.isArray(v)) return undefined;
+  for (const e of v) {
+    const val = (e as { value?: unknown })?.value;
+    if (typeof val === "string" && val) return val;
+  }
+  return undefined;
+}
+
+/** Ancho real en metros (width_rules: [{value, between?}]); solo valores plausibles de una calzada. */
+function widthOf(v: unknown): number | undefined {
+  if (!Array.isArray(v)) return undefined;
+  for (const e of v) {
+    const val = Number((e as { value?: unknown })?.value);
+    if (Number.isFinite(val) && val >= 1.5 && val <= 40) return Math.round(val * 10) / 10;
+  }
+  return undefined;
+}
 
 function round5(n: number): number {
   return Math.round(n * 1e5) / 1e5;
@@ -592,9 +612,15 @@ async function queryLandLayers(bbox: BBox): Promise<LandResponse> {
   // --- vías y vías férreas + puentes/túneles (con su tramo exacto) ---
   try {
     const cols = ["id", "subtype", "class", "road_flags", "geometry"];
+    // columnas extra para dibujar cada calle con precisión (subclase, superficie, ancho real); si el release no las trae, se reintenta sin ellas
+    const richCols = ["id", "subtype", "class", "subclass", "road_surface", "width_rules", "road_flags", "geometry"];
     let rows: Record<string, unknown>[];
     try {
-      rows = await runOvertureQuery("transportation", "segment", release, cols, bbox, 40000);
+      try {
+        rows = await runOvertureQuery("transportation", "segment", release, richCols, bbox, 40000);
+      } catch {
+        rows = await runOvertureQuery("transportation", "segment", release, cols, bbox, 40000);
+      }
     } catch {
       // releases sin road_flags: reintenta sin la columna (no se sabrá qué es puente; se infiere por el agua)
       rows = await runOvertureQuery("transportation", "segment", release, ["id", "subtype", "class", "geometry"], bbox, 40000);
@@ -636,6 +662,9 @@ async function queryLandLayers(bbox: BBox): Promise<LandResponse> {
       const lines = (g.type === "LineString" ? [g.coordinates] : g.coordinates) as [number, number][][];
       const cls = sub === "rail" ? "rail" : String(row.class ?? "unknown");
       const br = rangesOf(row.road_flags, "is_bridge"), tn = rangesOf(row.road_flags, "is_tunnel");
+      const sc = row.subclass ? String(row.subclass) : undefined;
+      const sf = surfaceOf(row.road_surface);
+      const rw = widthOf(row.width_rules);
       for (const line of lines) {
         if (line.length < 2) continue;
         if (!line.some(([x, y]) => x >= box.minX && x <= box.maxX && y >= box.minZ && y <= box.maxZ)) continue;
@@ -653,6 +682,9 @@ async function queryLandLayers(bbox: BBox): Promise<LandResponse> {
             b: inR(br),
             t: inR(tn),
             l: piece.map(([x, y]) => [round5(x), round5(y)] as [number, number]),
+            ...(sc ? { sc } : {}),
+            ...(sf ? { sf } : {}),
+            ...(rw ? { w: rw } : {}),
           });
         }
       }

@@ -5,6 +5,7 @@ export const cfg = {
   LEVEL_HEIGHT: 3.2,
 
   FLAT_TERRAIN: false, // now uses real elevation
+  PROCEDURAL_ROADS: true, // calzadas 3D con carriles, marcas, aceras y bordillos (false: cintas con la foto satelital)
   FLATTEN_URBAN: true, // fase 2: aplana calles, manzanas y bases de edificios sobre el DEM
   MAX_BUILDINGS: 80000,
   SIMPLIFY_TOLERANCE: 0.6,
