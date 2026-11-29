@@ -110,7 +110,8 @@ export function collectBridges(data: CityData, maxBridges = 400): Bridge[] {
 type Seg = { ax: number; az: number; ay: number; bx: number; bz: number; by: number; half: number };
 const CELL = 24;
 
-export function buildBridges(bridges: Bridge[], groundAt: ((x: number, z: number) => number) | null): BridgeResult | null {
+/** anchors: cotas obligadas en los extremos (p. ej. la solera de un portal de túnel) para que puente y túnel empalmen exactos. */
+export function buildBridges(bridges: Bridge[], groundAt: ((x: number, z: number) => number) | null, anchors: { x: number; z: number; y: number }[] = []): BridgeResult | null {
   if (!bridges.length) return null;
   const g0 = groundAt ?? (() => 0);
   const pos: number[] = [];
@@ -144,6 +145,8 @@ export function buildBridges(bridges: Bridge[], groundAt: ((x: number, z: number
   let built = 0;
   const profiles: BridgeProfile[] = [];
   let bIdx = -1;
+  type Prep = { br: Bridge; idx: number; P: Ring; n: number; rail: boolean; ped: boolean; half: number; ground: number[]; total: number; deck: number[] };
+  const prep: Prep[] = [];
   for (const br of bridges) {
     bIdx++;
     const P = resample(br.pts, STEP);
@@ -157,7 +160,13 @@ export function buildBridges(bridges: Bridge[], groundAt: ((x: number, z: number
 
     // perfil del tablero: recta entre apoyos, elevada solo lo necesario sobre el terreno con pendiente máxima
     // limitada (envolvente superior con conos de pendiente): sin saltos en los estribos ni tablones.
-    const y0 = ground[0] + 0.1, y1 = ground[n - 1] + 0.1;
+    const anchorAt = (p: [number, number], dflt: number) => {
+      let best = dflt, bd = 6; // ancla a menos de 6 m del extremo
+      for (const a of anchors) { const d = Math.hypot(a.x - p[0], a.z - p[1]); if (d < bd) { bd = d; best = a.y; } }
+      return best;
+    };
+    const y0 = anchorAt(P[0], ground[0] + 0.1), y1 = anchorAt(P[n - 1], ground[n - 1] + 0.1);
+    const pin0 = y0 !== ground[0] + 0.1, pin1 = y1 !== ground[n - 1] + 0.1; // extremo anclado (empalme con un túnel)
     // distancia acumulada REAL: resample deja un último tramo más corto que STEP y la pendiente se calculaba con STEP
     const sd: number[] = [0];
     for (let i = 1; i < n; i++) sd.push(sd[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
@@ -177,8 +186,72 @@ export function buildBridges(bridges: Bridge[], groundAt: ((x: number, z: number
       for (let j = 0; j < n; j++) { const v = req[j] - rate * Math.abs(sd[i] - sd[j]); if (v > m) m = v; }
       deck[i] = Math.max(base[i], m);
     }
+    if (pin0) deck[0] = y0; // el empalme con el portal debe quedar EXACTO
+    if (pin1) deck[n - 1] = y1;
+    prep.push({ br, idx: bIdx, P, n, rail, ped, half, ground, total, deck });
+  }
+
+  // Calzadas de puente PARALELAS y casi pegadas (una por sentido): misma altura (la mayor, para no enterrar ninguna)
+  // y tableros ensanchados para cerrar el hueco entre ellos.
+  {
+    const CELLH = 14, MAXGAP = 3.5;
+    const tans = prep.map((p) => p.P.map((_, k) => {
+      const a = p.P[Math.max(0, k - 1)], b = p.P[Math.min(p.n - 1, k + 1)];
+      const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1;
+      return [dx / l, dz / l] as [number, number];
+    }));
+    const hash = new Map<string, { it: number; k: number }[]>();
+    prep.forEach((p, ii) => p.P.forEach(([x, z], k) => {
+      const key = `${Math.floor(x / CELLH)},${Math.floor(z / CELLH)}`;
+      const a = hash.get(key); if (a) a.push({ it: ii, k }); else hash.set(key, [{ it: ii, k }]);
+    }));
+    const neigh = (ii: number, k: number, y: number[][]) => {
+      const p = prep[ii], [x, z] = p.P[k], best = new Map<number, { y: number; gap: number; d: number }>();
+      const cx = Math.floor(x / CELLH), cz = Math.floor(z / CELLH);
+      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+        for (const e of hash.get(`${cx + dx},${cz + dz}`) ?? []) {
+          if (e.it === ii) continue;
+          const o = prep[e.it], d = Math.hypot(o.P[e.k][0] - x, o.P[e.k][1] - z), gap = d - (p.half + o.half);
+          if (gap > MAXGAP) continue;
+          if (Math.abs(tans[ii][k][0] * tans[e.it][e.k][0] + tans[ii][k][1] * tans[e.it][e.k][1]) < 0.9) continue;
+          if (Math.abs(y[e.it][e.k] - y[ii][k]) > 4) continue;
+          const cur = best.get(e.it);
+          if (!cur || d < cur.d) best.set(e.it, { y: y[e.it][e.k], gap, d });
+        }
+      }
+      return [...best.values()];
+    };
+    const Y = prep.map((p) => p.deck.slice());
+    const touched = prep.map((p) => new Array<boolean>(p.n).fill(false));
+    for (let iter = 0; iter < 2; iter++) {
+      const next = Y.map((a) => a.slice());
+      prep.forEach((p, ii) => p.P.forEach((_, k) => {
+        const nb = neigh(ii, k, Y);
+        if (!nb.length) return;
+        touched[ii][k] = true;
+        next[ii][k] = Math.max(Y[ii][k], ...nb.map((e) => e.y));
+      }));
+      for (let ii = 0; ii < Y.length; ii++) Y[ii] = next[ii];
+    }
+    const grow = prep.map(() => 0);
+    prep.forEach((p, ii) => {
+      const cnt = touched[ii].filter(Boolean).length;
+      if (!cnt) return;
+      p.deck = Y[ii];
+      if (cnt / p.n >= 0.3) {
+        let maxGap = 0;
+        p.P.forEach((_, k) => { for (const e of neigh(ii, k, Y)) if (e.gap > 0.05 && e.gap > maxGap) maxGap = e.gap; });
+        if (maxGap > 0) grow[ii] = Math.min(1.8, maxGap / 2 + 0.15);
+      }
+    });
+    prep.forEach((p, ii) => { p.half += grow[ii]; });
+  }
+
+  for (const pr of prep) {
+    const { br, idx: bIdxP, P, n, rail, ped, half, ground, total, deck } = pr;
+    void br; void total;
     const TH = rail ? 1.1 : ped ? 0.4 : 0.9;
-    profiles.push({ idx: bIdx, cls: br.cls, inferred: br.inferred, th: TH, P, deck: deck.slice(), ground: ground.slice() });
+    profiles.push({ idx: bIdxP, cls: br.cls, inferred: br.inferred, th: TH, P, deck: deck.slice(), ground: ground.slice() });
 
     const tx: number[] = [], tz: number[] = [];
     for (let i = 0; i < n; i++) {

@@ -883,7 +883,7 @@ export async function buildCityMeshes(
     try {
       onProgress?.(0.92, "Building bridges…");
       bridgeList = collectBridges(data);
-      const b = timed("buildBridges", () => buildBridges(bridgeList, groundAt));
+      const b = timed("buildBridges", () => buildBridges(bridgeList, groundAt, tunnelPlans.flatMap((pl) => [{ x: pl.P[0][0], z: pl.P[0][1], y: pl.f[0] + 0.03 }, { x: pl.P[pl.P.length - 1][0], z: pl.P[pl.P.length - 1][1], y: pl.f[pl.f.length - 1] + 0.03 }])));
       if (b) {
         bridgesObj = b.group;
         deckAt = b.deckAt;

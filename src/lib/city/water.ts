@@ -19,7 +19,7 @@ function waveFor(kind: string): number {
   return 0.15; // estanques, piscinas, balsas…
 }
 
-const CELL_M = 80;
+const CELL_M = 30; // celdas pequeñas: cada vértice toma su propia cota (superficie continua, sin escalones)
 const FLAT_KINDS = new Set(["lake", "pond", "reservoir", "ocean", "sea", "basin", "lagoon", "oxbow", "wastewater", "pool", "water", "bay"]);
 const DEFAULT_COLOR: [number, number, number] = [0.1, 0.32, 0.42];
 
@@ -85,11 +85,23 @@ export function buildWaterMesh(
   let count = 0;
   const diag: WaterDiag[] = [];
 
+  /** Cota de la superficie de un río en (x,z): parte baja del terreno alrededor (cauce), sin picos ni orillas. */
+  const riverLevelAt = (x: number, z: number) => {
+    const v: number[] = [groundAt(x, z)];
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2;
+      v.push(groundAt(x + Math.cos(a) * 9, z + Math.sin(a) * 9));
+    }
+    return quantile(v, 0.3) + 0.12;
+  };
+
   const emit = (p: Piece) => {
     if (ringArea(p.outer) < 4) return;
     // Nivel y color a partir de los puntos interiores
     const pts = samplePoints(p.outer);
-    const level = (p.flatLevel ?? quantile(pts.map(([x, z]) => groundAt(x, z)), p.riverLevel ? 0.4 : 0.7)) + 0.12;
+    const level = p.riverLevel
+      ? riverLevelAt(pts.reduce((s, q) => s + q[0], 0) / pts.length, pts.reduce((s, q) => s + q[1], 0) / pts.length)
+      : (p.flatLevel ?? quantile(pts.map(([x, z]) => groundAt(x, z)), 0.7)) + 0.12;
     let color = p.flatColor;
     if (!color) {
       let r = 0, g = 0, b = 0, n = 0;
@@ -125,7 +137,7 @@ export function buildWaterMesh(
       // normal hacia arriba (+Y): cross.y > 0
       if ((b.y - a.y) * (c.x - a.x) - (b.x - a.x) * (c.y - a.y) < 0) [b, c] = [c, b];
       for (const v of [a, b, c]) {
-        pos.push(v.x, level, v.y);
+        pos.push(v.x, p.riverLevel ? riverLevelAt(v.x, v.y) : level, v.y);
         col.push(color[0], color[1], color[2]);
         wav.push(p.wave);
         uvs.push(v.x / 24, v.y / 24);

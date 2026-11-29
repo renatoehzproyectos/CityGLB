@@ -66,7 +66,62 @@ export function chainTunnels(roads: RoadFeature[]): { pts: Ring; width: number; 
       }
     }
   }
-  return chains.filter((c) => len(c.pts) >= 12);
+  return mergeParallelTunnels(chains.filter((c) => len(c.pts) >= 12));
+}
+
+/**
+ * Regla: dos calzadas paralelas de túnel (una por sentido) NO son dos túneles: son UN túnel con dos carriles.
+ * Se detectan dos cadenas del mismo tipo cuyos ejes van pegados (hueco entre bordes < 6 m en todo el recorrido)
+ * y de largo parecido; se funden en un eje medio con ancho = suma de anchos + hueco.
+ */
+export function mergeParallelTunnels<T extends { pts: Ring; width: number; cls: string; kind: TunnelKind }>(chains: T[]): T[] {
+  const at = (pts: Ring, cum: number[], d: number): [number, number] => {
+    let k = 1;
+    while (k < cum.length - 1 && cum[k] < d) k++;
+    const t = (d - cum[k - 1]) / Math.max(1e-6, cum[k] - cum[k - 1]);
+    return [pts[k - 1][0] + (pts[k][0] - pts[k - 1][0]) * t, pts[k - 1][1] + (pts[k][1] - pts[k - 1][1]) * t];
+  };
+  const cumOf = (pts: Ring) => { const c = [0]; for (let i = 1; i < pts.length; i++) c.push(c[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])); return c; };
+  const list = chains.slice();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    outer: for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const a = list[i], b = list[j];
+        if (a.kind !== b.kind || a.kind === "rail") continue;
+        const ca = cumOf(a.pts), cb0 = cumOf(b.pts), la = ca[ca.length - 1], lb = cb0[cb0.length - 1];
+        if (Math.min(la, lb) / Math.max(la, lb) < 0.7) continue;
+        const sep = (a.width + b.width) / 2 + 6; // eje a eje máximo
+        const N = Math.max(6, Math.round(Math.min(la, lb) / 4));
+        let best: { b: Ring; mean: number } | null = null;
+        for (const rev of [false, true]) {
+          const bp = rev ? b.pts.slice().reverse() : b.pts, cb = rev ? cumOf(bp) : cb0;
+          let sum = 0, mx = 0;
+          for (let k = 0; k <= N; k++) {
+            const pa = at(a.pts, ca, (la * k) / N), pb = at(bp, cb, (lb * k) / N);
+            const d = Math.hypot(pa[0] - pb[0], pa[1] - pb[1]);
+            sum += d; mx = Math.max(mx, d);
+          }
+          if (mx <= sep && (!best || sum / (N + 1) < best.mean)) best = { b: bp, mean: sum / (N + 1) };
+        }
+        if (!best || best.mean < 0.3) continue; // idénticas o no paralelas
+        const bp = best.b, cb = cumOf(bp), lb2 = cb[cb.length - 1];
+        const M = Math.max(8, Math.round(Math.max(la, lb2) / 3));
+        const mid: Ring = [];
+        for (let k = 0; k <= M; k++) {
+          const pa = at(a.pts, ca, (la * k) / M), pb = at(bp, cb, (lb2 * k) / M);
+          mid.push([(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2]);
+        }
+        const gap = Math.max(0, best.mean - (a.width + b.width) / 2);
+        list[i] = { ...a, pts: mid, width: a.width + b.width + gap };
+        list.splice(j, 1);
+        changed = true;
+        break outer;
+      }
+    }
+  }
+  return list;
 }
 
 /** Planifica rasante, trinchera/cobertura y talla el terreno. Devuelve la malla de alturas (copia) tallada. */
@@ -77,7 +132,7 @@ export function planTunnels(data: CityData, grid: HeightGrid, maxTunnels = 60): 
 
   for (const c of chains) {
     const kind = c.kind;
-    const inner = kind === "road" ? Math.min(11, Math.max(c.width, 5.5)) : kind === "rail" ? 5.2 : Math.max(2.6, c.width);
+    const inner = kind === "road" ? Math.min(18, Math.max(c.width, 5.5)) : kind === "rail" ? 5.2 : Math.max(2.6, c.width);
     const half = inner / 2 + (kind === "ped" ? 0.2 : 0.45);
     const H = kind === "rail" ? 6.0 : kind === "road" ? 5.0 : 3.0;
     const slope = kind === "rail" ? 0.04 : kind === "ped" ? 0.12 : 0.08;
@@ -147,9 +202,17 @@ export function planTunnels(data: CityData, grid: HeightGrid, maxTunnels = 60): 
   const hd = Float32Array.from(grid.data);
   const dx = (grid.xs[w - 1] - grid.xs[0]) / (w - 1), dz = (grid.zs[h - 1] - grid.zs[0]) / (h - 1);
   const cellM = Math.max(Math.abs(dx), Math.abs(dz));
+  const PORTAL_PORCH = 10; // m de tramo cubierto junto a cada portal con el terreno recortado a la clave
   for (const pl of plans) {
     for (let i = 0; i < pl.P.length; i++) {
-      if (!pl.open[i]) continue;
+      let level = pl.f[i] - 0.5;
+      if (!pl.open[i]) {
+        let near = false;
+        for (let k = i; k >= 0 && pl.s[i] - pl.s[k] <= PORTAL_PORCH; k--) if (pl.open[k]) { near = true; break; }
+        if (!near) for (let k = i; k < pl.P.length && pl.s[k] - pl.s[i] <= PORTAL_PORCH; k++) if (pl.open[k]) { near = true; break; }
+        if (!near) continue;
+        level = pl.f[i] + pl.H + ROOF + 0.1; // el terreno nunca invade la sección: queda a la altura de la clave
+      }
       const [x, z] = pl.P[i];
       const hard = pl.half + 0.35 * cellM, reach = pl.half + 0.9 * cellM;
       const ci = Math.round((x - grid.xs[0]) / dx), cj = Math.round((-z - grid.zs[0]) / dz);
@@ -159,7 +222,7 @@ export function planTunnels(data: CityData, grid: HeightGrid, maxTunnels = 60): 
           const d = Math.hypot(grid.xs[k] - x, -grid.zs[j] - z);
           if (d > reach) continue;
           const wt = d <= hard ? 1 : 1 - (d - hard) / (reach - hard);
-          const nh = hd[j * w + k] * (1 - wt) + (pl.f[i] - 0.5) * wt;
+          const nh = hd[j * w + k] * (1 - wt) + level * wt;
           if (nh < hd[j * w + k]) hd[j * w + k] = nh;
         }
       }
@@ -262,6 +325,7 @@ export function buildTunnels(plans: TunnelPlan[], ctx: TunnelCtx = {}): TunnelRe
       if (!open[i] && (i === 0 || open[i - 1])) portalS.push(s[i]);
       if (!open[i] && (i === n - 1 || open[i + 1])) portalS.push(s[i]);
     }
+    const nearPortal = (si: number) => portalS.some((ps) => Math.abs(si - ps) <= 10);
     const light = s.map((si, i) => {
       if (open[i]) return 1;
       const m = si % sp, dl = Math.abs(m - sp / 2);
@@ -303,7 +367,7 @@ export function buildTunnels(plans: TunnelPlan[], ctx: TunnelCtx = {}): TunnelRe
         }
         markings(bak, i, j, true);
         // cáscara exterior (hormigón iluminado) SOLO donde la bóveda asoma sobre el terreno
-        if (g[i] - (f[i] + H + ROOF) < 1.0 || g[j] - (f[j] + H + ROOF) < 1.0) {
+        if (g[i] - (f[i] + H + ROOF) < 1.0 || g[j] - (f[j] + H + ROOF) < 1.0 || nearPortal(s[i]) || nearPortal(s[j])) {
           const T = 0.6;
           const outerPt = (x: number, y: number): [number, number] => {
             if (y <= wallH + 1e-6) return [x + Math.sign(x) * T, y];
