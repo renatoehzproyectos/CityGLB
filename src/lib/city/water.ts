@@ -89,7 +89,7 @@ export function buildWaterMesh(
     if (ringArea(p.outer) < 4) return;
     // Nivel y color a partir de los puntos interiores
     const pts = samplePoints(p.outer);
-    const level = (p.flatLevel ?? quantile(pts.map(([x, z]) => groundAt(x, z)), p.riverLevel ? 0.2 : 0.7)) + 0.12;
+    const level = (p.flatLevel ?? quantile(pts.map(([x, z]) => groundAt(x, z)), p.riverLevel ? 0.4 : 0.7)) + 0.12;
     let color = p.flatColor;
     if (!color) {
       let r = 0, g = 0, b = 0, n = 0;

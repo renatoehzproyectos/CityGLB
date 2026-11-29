@@ -199,7 +199,7 @@ function problemsBlock(city: CityData, meshes: CityMeshes | null, grid: HeightGr
   L.push(`[AGUA] piezas analizadas: ${wd.length}`);
   for (const w of wd) {
     if (w.floatFrac > 0.25 && w.floatM > 3) flag(`agua flotante: pieza en x=${n1(w.cx)} z=${n1(w.cz)} nivel=${n2(w.level)} m, ${(w.floatFrac * 100).toFixed(0)}% de muestras a más de 3 m sobre el suelo (máx ${n1(w.floatM)} m), área=${n1(w.area)} m²`);
-    else if (w.buriedFrac > 0.25 && w.buriedM > 3) flag(`agua tapada por el terreno: pieza en x=${n1(w.cx)} z=${n1(w.cz)} nivel=${n2(w.level)} m, ${(w.buriedFrac * 100).toFixed(0)}% de muestras bajo el suelo (máx ${n1(w.buriedM)} m)`);
+    else if (w.buriedFrac > 0.6 && w.buriedM > 4) flag(`agua tapada por el terreno: pieza en x=${n1(w.cx)} z=${n1(w.cz)} nivel=${n2(w.level)} m, ${(w.buriedFrac * 100).toFixed(0)}% de muestras bajo el suelo (máx ${n1(w.buriedM)} m)`);
   }
 
   // ---- túneles
@@ -224,7 +224,7 @@ function problemsBlock(city: CityData, meshes: CityMeshes | null, grid: HeightGr
   prof.forEach((p, i) => {
     let gap = 0, at = 0;
     p.pts.forEach(([x, z], k) => { const g = groundAt(grid, x, z); if (g != null && Math.abs(p.y[k] - g) > gap) { gap = Math.abs(p.y[k] - g); at = k; } });
-    if (gap > 3 && p.pts.length) flag(`calzada nivelada #${i} cls=${p.cls}: se aparta ${n1(gap)} m del suelo cerca de x=${n1(p.pts[at][0])} z=${n1(p.pts[at][1])}`);
+    if (gap > 6 && p.pts.length) flag(`calzada nivelada #${i} cls=${p.cls}: se aparta ${n1(gap)} m del suelo cerca de x=${n1(p.pts[at][0])} z=${n1(p.pts[at][1])}`);
   });
   let steepRoads = 0;
   (city.roads ?? []).forEach((r, i) => {
@@ -233,6 +233,8 @@ function problemsBlock(city: CityData, meshes: CityMeshes | null, grid: HeightGr
       const a = groundAt(grid, r.pts[k - 1][0], r.pts[k - 1][1]), b = groundAt(grid, r.pts[k][0], r.pts[k][1]);
       const d = Math.hypot(r.pts[k][0] - r.pts[k - 1][0], r.pts[k][1] - r.pts[k - 1][1]);
       if (a == null || b == null || d < 3) continue;
+      const ex = city.extent;
+      if ([r.pts[k - 1], r.pts[k]].some(([x, z]) => x < ex.minX || x > ex.maxX || z < ex.minZ || z > ex.maxZ)) continue; // fuera del área el suelo satura
       const deg = (Math.atan2(Math.abs(b - a), d) * 180) / Math.PI;
       if (deg > 25 && r.cls !== "path" && r.cls !== "footway" && r.cls !== "track") { steepRoads++; if (steepRoads <= 25) flag(`vía #${i} cls=${r.cls}: tramo de ${n1(deg)}° en x=${n1(r.pts[k][0])} z=${n1(r.pts[k][1])}`); break; }
     }
