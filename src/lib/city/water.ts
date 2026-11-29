@@ -69,6 +69,7 @@ const quantile = (v: number[], q: number) => {
   return s[Math.min(s.length - 1, Math.floor(s.length * q))];
 };
 
+export type WaterDiag = { kind: string; level: number; area: number; samples: number; floatM: number; buriedM: number; floatFrac: number; buriedFrac: number; cx: number; cz: number };
 type Piece = { outer: Ring; holes: Ring[]; flatLevel?: number; flatColor?: [number, number, number]; wave: number };
 
 export function buildWaterMesh(
@@ -82,6 +83,7 @@ export function buildWaterMesh(
   const wav: number[] = [];
   const uvs: number[] = [];
   let count = 0;
+  const diag: WaterDiag[] = [];
 
   const emit = (p: Piece) => {
     if (ringArea(p.outer) < 4) return;
@@ -96,6 +98,18 @@ export function buildWaterMesh(
         if (c) { r += c[0]; g += c[1]; b += c[2]; n++; }
       }
       color = n ? [r / n, g / n, b / n] : DEFAULT_COLOR;
+    }
+    {
+      const sp = samplePoints(p.outer, 12);
+      let fl = 0, bu = 0, nf = 0, nb = 0, cx = 0, cz = 0;
+      for (const [x, z] of sp) {
+        const d = level - groundAt(x, z);
+        cx += x; cz += z;
+        if (d > 3) { nf++; fl = Math.max(fl, d); }
+        if (d < -3) { nb++; bu = Math.max(bu, -d); }
+      }
+      const n = Math.max(1, sp.length);
+      diag.push({ kind: p.wave.toString(), level, area: ringArea(p.outer), samples: sp.length, floatM: fl, buriedM: bu, floatFrac: nf / n, buriedFrac: nb / n, cx: cx / n, cz: cz / n });
     }
     const contour = p.outer.map(([x, z]) => new THREE.Vector2(x, z));
     const holes = p.holes.map((h) => h.map(([x, z]) => new THREE.Vector2(x, z)));
@@ -165,6 +179,7 @@ export function buildWaterMesh(
   const mat = createSeaMaterial(mobile);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = "water";
+  Object.defineProperty(mesh.userData, "diag", { value: diag, enumerable: false }); // no viaja en extras del .glb
   // material PBR para el GLB exportado (los shaders propios no viajan en un .glb)
   mesh.userData.exportMaterial = createExportWaterMaterial();
   return { mesh, count };

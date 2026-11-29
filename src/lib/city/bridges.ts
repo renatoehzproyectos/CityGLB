@@ -11,6 +11,8 @@ import * as THREE from "three";
 import type { CityData, Ring } from "./types";
 
 export type Bridge = { pts: Ring; width: number; cls: string; inferred: boolean };
+/** Perfil REAL generado (cada STEP m) para diagnóstico: se guarda en mesh.userData.profiles. */
+export type BridgeProfile = { idx: number; cls: string; inferred: boolean; th: number; P: Ring; deck: number[]; ground: number[] };
 export type BridgeResult = { group: THREE.Group; count: number; deckAt: (x: number, z: number) => number | null };
 
 const STEP = 3; // m entre secciones del tablero
@@ -140,7 +142,10 @@ export function buildBridges(bridges: Bridge[], groundAt: ((x: number, z: number
   };
 
   let built = 0;
+  const profiles: BridgeProfile[] = [];
+  let bIdx = -1;
   for (const br of bridges) {
+    bIdx++;
     const P = resample(br.pts, STEP);
     const n = P.length;
     if (n < 2) continue;
@@ -164,6 +169,7 @@ export function buildBridges(bridges: Bridge[], groundAt: ((x: number, z: number
     }
     deck[0] = y0; deck[n - 1] = y1;
     const TH = rail ? 1.1 : ped ? 0.4 : 0.9;
+    profiles.push({ idx: bIdx, cls: br.cls, inferred: br.inferred, th: TH, P, deck: deck.slice(), ground: ground.slice() });
 
     const tx: number[] = [], tz: number[] = [];
     for (let i = 0; i < n; i++) {
@@ -211,6 +217,7 @@ export function buildBridges(bridges: Bridge[], groundAt: ((x: number, z: number
     new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.02, flatShading: true, side: THREE.DoubleSide }),
   );
   mesh.name = "bridges";
+  Object.defineProperty(mesh.userData, "profiles", { value: profiles, enumerable: false }); // no viaja en extras del .glb
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   const group = new THREE.Group();

@@ -15,6 +15,8 @@ import type { CityData } from "./types";
 import type { CityMeshes } from "./build-scene";
 import { sampleHeight, type HeightGrid } from "./elevation";
 import { DESPIKE_THRESHOLD_M } from "./despike";
+import type { BridgeProfile } from "./bridges";
+import type { WaterDiag } from "./water";
 import { buildDebugReport } from "@/lib/debug-log";
 
 const n1 = (v: number) => (Number.isFinite(v) ? (Math.round(v * 10) / 10).toString() : String(v));
@@ -154,6 +156,104 @@ function sceneGraph(meshes: CityMeshes, out: string[]) {
   });
 }
 
+
+/**
+ * PROBLEMAS DETECTADOS: chequeos geométricos sobre lo que REALMENTE se generó (perfil del tablero cada 3 m,
+ * piezas de agua, túneles, calzadas). Cada línea lleva x,z locales para localizar el fallo en el visor.
+ */
+function problemsBlock(city: CityData, meshes: CityMeshes | null, grid: HeightGrid | null | undefined, dbg: CityMeshes["debug"] | undefined): string[] {
+  const L: string[] = [];
+  let total = 0;
+  const flag = (s: string) => { L.push("  ⚠ " + s); total++; };
+
+  // ---- puentes (perfil real)
+  const profiles: BridgeProfile[] =
+    ((meshes?.bridges as THREE.Group | undefined)?.children?.[0]?.userData?.profiles as BridgeProfile[] | undefined) ?? [];
+  L.push(`[PUENTES] perfiles reales analizados: ${profiles.length}  (enterrado = terreno por encima de la cara inferior del tablero; flotante = tablero a más de 12 m del suelo SIN pilas posibles no se distingue de viaducto, se informa la altura)`);
+  for (const p of profiles) {
+    const n = p.P.length;
+    let buriedM = 0, maxPen = 0, maxH = 0, maxSlope = 0, worst = 0, hMid = 0;
+    let totalLen = 0;
+    for (let i = 0; i < n; i++) {
+      const seg = i < n - 1 ? Math.hypot(p.P[i + 1][0] - p.P[i][0], p.P[i + 1][1] - p.P[i][1]) : 0;
+      totalLen += seg;
+      const under = p.deck[i] - p.th;
+      const pen = p.ground[i] - under; // >0: el terreno sube por encima de la cara inferior
+      if (i > 0 && i < n - 1 && pen > 0.3) buriedM += seg;
+      if (i > 0 && i < n - 1 && pen > maxPen) { maxPen = pen; worst = i; }
+      const h = p.deck[i] - p.ground[i];
+      if (h > maxH) { maxH = h; hMid = i; }
+      if (i < n - 1 && seg > 0) maxSlope = Math.max(maxSlope, (Math.atan2(Math.abs(p.deck[i + 1] - p.deck[i]), seg) * 180) / Math.PI);
+    }
+    const why: string[] = [];
+    if (maxPen > 1.5) why.push(`terreno atraviesa el tablero hasta ${n1(maxPen)} m (${n1(buriedM)} m de largo) cerca de x=${n1(p.P[worst][0])} z=${n1(p.P[worst][1])}`);
+    if (maxH > 12 && totalLen < 60) why.push(`tablero a ${n1(maxH)} m del suelo en solo ${n1(totalLen)} m de largo (rampa/tablón) cerca de x=${n1(p.P[hMid][0])} z=${n1(p.P[hMid][1])}`);
+    if (maxSlope > 12) why.push(`pendiente del tablero ${n1(maxSlope)}°`);
+    if (totalLen > 150 && p.P.length) why.push(`vano muy largo (${n1(totalLen)} m) con perfil de recta+arco`);
+    if (why.length) flag(`puente #${p.idx} cls=${p.cls}${p.inferred ? " (inferido)" : ""}: ${why.join(" | ")}`);
+  }
+
+  // ---- agua
+  const wd: WaterDiag[] = ((meshes?.water?.userData?.diag as WaterDiag[] | undefined) ?? []);
+  L.push(`[AGUA] piezas analizadas: ${wd.length}`);
+  for (const w of wd) {
+    if (w.floatFrac > 0.25 && w.floatM > 3) flag(`agua flotante: pieza en x=${n1(w.cx)} z=${n1(w.cz)} nivel=${n2(w.level)} m, ${(w.floatFrac * 100).toFixed(0)}% de muestras a más de 3 m sobre el suelo (máx ${n1(w.floatM)} m), área=${n1(w.area)} m²`);
+    else if (w.buriedFrac > 0.25 && w.buriedM > 3) flag(`agua tapada por el terreno: pieza en x=${n1(w.cx)} z=${n1(w.cz)} nivel=${n2(w.level)} m, ${(w.buriedFrac * 100).toFixed(0)}% de muestras bajo el suelo (máx ${n1(w.buriedM)} m)`);
+  }
+
+  // ---- túneles
+  const plans = dbg?.tunnelPlans ?? [];
+  L.push(`[TÚNELES] planes analizados: ${plans.length}`);
+  plans.forEach((t, i) => {
+    let thin = 0, firstThin = -1, maxSl = 0, openGap = 0;
+    for (let k = 0; k < t.P.length; k++) {
+      if (!t.open[k] && t.g[k] - t.f[k] < t.H + 0.3) { thin++; if (firstThin < 0) firstThin = k; }
+      if (t.open[k]) openGap = Math.max(openGap, Math.abs(t.g[k] - t.f[k]));
+      if (k > 0) { const ds = t.s[k] - t.s[k - 1] || 1; maxSl = Math.max(maxSl, (Math.abs(t.f[k] - t.f[k - 1]) / ds) * 100); }
+    }
+    const why: string[] = [];
+    if (thin) why.push(`${thin} secciones cubiertas con menos de ${n1(t.H)} m de roca (el techo asoma) desde x=${n1(t.P[firstThin][0])} z=${n1(t.P[firstThin][1])}`);
+    if (maxSl > 12) why.push(`pendiente de solera ${n1(maxSl)} %`);
+    if (t.open.every((o) => !o)) why.push("sin trinchera abierta en ninguna boca");
+    if (why.length) flag(`túnel #${i} tipo=${t.kind}: ${why.join(" | ")}`);
+  });
+
+  // ---- vías y calzadas niveladas
+  const prof = dbg?.roadProfiles ?? [];
+  prof.forEach((p, i) => {
+    let gap = 0, at = 0;
+    p.pts.forEach(([x, z], k) => { const g = groundAt(grid, x, z); if (g != null && Math.abs(p.y[k] - g) > gap) { gap = Math.abs(p.y[k] - g); at = k; } });
+    if (gap > 3 && p.pts.length) flag(`calzada nivelada #${i} cls=${p.cls}: se aparta ${n1(gap)} m del suelo cerca de x=${n1(p.pts[at][0])} z=${n1(p.pts[at][1])}`);
+  });
+  let steepRoads = 0;
+  (city.roads ?? []).forEach((r, i) => {
+    if (r.bridge || r.tunnel) return;
+    for (let k = 1; k < r.pts.length; k++) {
+      const a = groundAt(grid, r.pts[k - 1][0], r.pts[k - 1][1]), b = groundAt(grid, r.pts[k][0], r.pts[k][1]);
+      const d = Math.hypot(r.pts[k][0] - r.pts[k - 1][0], r.pts[k][1] - r.pts[k - 1][1]);
+      if (a == null || b == null || d < 3) continue;
+      const deg = (Math.atan2(Math.abs(b - a), d) * 180) / Math.PI;
+      if (deg > 25 && r.cls !== "path" && r.cls !== "footway" && r.cls !== "track") { steepRoads++; if (steepRoads <= 25) flag(`vía #${i} cls=${r.cls}: tramo de ${n1(deg)}° en x=${n1(r.pts[k][0])} z=${n1(r.pts[k][1])}`); break; }
+    }
+  });
+  if (steepRoads > 25) L.push(`  … y ${steepRoads - 25} vías más con tramos >25°`);
+
+  // ---- terreno
+  if (grid) {
+    let sp = 0;
+    const { width: w, height: h, data } = grid;
+    for (let j = 1; j < h - 1; j++) for (let i = 1; i < w - 1; i++) {
+      const v = data[j * w + i];
+      const avg = (data[j * w + i - 1] + data[j * w + i + 1] + data[(j - 1) * w + i] + data[(j + 1) * w + i]) / 4;
+      if (Math.abs(v - avg) >= 5) sp++;
+    }
+    if (sp) flag(`terreno: ${sp} celdas con picos/pozos ≥ 5 m (lista completa en DIAGNÓSTICO DEL TERRENO)`);
+  }
+
+  const head = ["", "==== PROBLEMAS DETECTADOS (resumen automático; si dice 0 y ves fallos, falta un chequeo) ====", `total de avisos: ${total}`];
+  return head.concat(L);
+}
+
 export type DumpExtra = Record<string, unknown>;
 
 export function buildCityDump(city: CityData, meshes: CityMeshes | null, extra: DumpExtra = {}): string[] {
@@ -170,7 +270,7 @@ export function buildCityDump(city: CityData, meshes: CityMeshes | null, extra: 
   out.push("- Todas las polilíneas/anillos van como pares x,z separados por espacio. Alturas y en metros.");
   out.push("- Mallas de altura: zs[j] es NORTE. Suelo en un punto de feature [x,z] = sampleHeight(grid, x, -z).");
   out.push("- Las columnas «suelo» junto a cada vía/edificio/árbol son la altura de la malla FINAL en ese punto.");
-  out.push("- Secciones: META, CONFIG, ESTADÍSTICAS, TERRENO FINAL, TERRENO ORIGINAL, DIFERENCIA, DIAGNÓSTICO, APLANADO,");
+  out.push("- Secciones: META, PROBLEMAS DETECTADOS, CONFIG, ESTADÍSTICAS, TERRENO FINAL, TERRENO ORIGINAL, DIFERENCIA, DIAGNÓSTICO, APLANADO,");
   out.push("  VÍAS, CALZADAS NIVELADAS, PUENTES, TÚNELES, AGUA, COBERTURA, ÁRBOLES, EDIFICIOS, ESCENA 3D, LOG.");
 
   sec("META");
@@ -182,6 +282,8 @@ export function buildCityDump(city: CityData, meshes: CityMeshes | null, extra: 
   out.push(`opciones de escena: ${json(dbg?.options ?? null)}`);
   out.push(`satélite: ${json(dbg?.satellite ?? null)}`);
   for (const [t, v] of Object.entries(extra)) out.push(`${t}: ${typeof v === "string" ? v : json(v)}`);
+
+  out.push(...problemsBlock(city, meshes, grid, dbg));
 
   sec("CONFIG (cfg)");
   out.push(json(cfg));
