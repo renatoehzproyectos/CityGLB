@@ -158,19 +158,23 @@ export function buildBridges(bridges: Bridge[], groundAt: ((x: number, z: number
     // perfil del tablero: recta entre apoyos, elevada solo lo necesario sobre el terreno con pendiente máxima
     // limitada (envolvente superior con conos de pendiente): sin saltos en los estribos ni tablones.
     const y0 = ground[0] + 0.1, y1 = ground[n - 1] + 0.1;
-    const base = P.map((_, i) => y0 + (y1 - y0) * (i / (n - 1)));
+    // distancia acumulada REAL: resample deja un último tramo más corto que STEP y la pendiente se calculaba con STEP
+    const sd: number[] = [0];
+    for (let i = 1; i < n; i++) sd.push(sd[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
+    const L = Math.max(sd[n - 1], 1);
+    const base = sd.map((d) => y0 + (y1 - y0) * (d / L));
     const need = br.inferred || total > 25 ? 4.5 : 3;
     const taperLen = Math.min(18, total * 0.3); // la holgura exigida crece desde 0 en los estribos
     const grade = rail ? 0.03 : ped ? 0.12 : 0.07;
-    const gs = Math.max(grade, (Math.abs(y1 - y0) / Math.max(total, 1)) * 1.15) * STEP; // desnivel por sección
+    const rate = Math.max(grade, (Math.abs(y1 - y0) / L) * 1.15); // desnivel máximo por metro
     const req = base.map((b, i) => {
-      const d = Math.min(i, n - 1 - i) * STEP;
+      const d = Math.min(sd[i], L - sd[i]);
       return Math.max(b, ground[i] + need * Math.min(1, d / Math.max(taperLen, 1)));
     });
     const deck = new Array<number>(n);
     for (let i = 0; i < n; i++) {
       let m = -Infinity;
-      for (let j = 0; j < n; j++) { const v = req[j] - gs * Math.abs(i - j); if (v > m) m = v; }
+      for (let j = 0; j < n; j++) { const v = req[j] - rate * Math.abs(sd[i] - sd[j]); if (v > m) m = v; }
       deck[i] = Math.max(base[i], m);
     }
     const TH = rail ? 1.1 : ped ? 0.4 : 0.9;
