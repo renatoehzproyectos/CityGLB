@@ -63,8 +63,8 @@ export function StudioShell() {
                 realistic={realistic}
                 onReady={setReady}
                 onError={setMeshError}
-                onExportReady={setExportFn}
-                onDumpReady={setDumpFn}
+                onExportReady={(fn) => setExportFn(() => fn)}
+                onDumpReady={(fn) => setDumpFn(() => fn)}
               />
             </div>
 
