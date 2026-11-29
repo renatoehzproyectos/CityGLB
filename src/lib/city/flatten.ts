@@ -199,7 +199,10 @@ export function flattenTerrain(src: HeightGrid, data: CityData): { grid: HeightG
   //    - dentro de (semiancho + ~1.5 celdas) la malla nunca queda por encima de 0.25 m bajo la cinta (corte);
   //    - fuera, la malla no puede subir más de 0.9 m por metro de distancia sobre ese nivel (talud de corte).
   const profiles: RoadProfile[] = [];
-  const G = blur(g.data, w, h, 1, 1); // terreno casi crudo (sin erosión) para leer el perfil
+  // El perfil se lee de la estimación de SUELO (paso 2-3: mínimo local + plataformas), no del DSM crudo: el DSM
+  // incluye edificios y copas, y una calle estrecha entre edificios leía su azotea (cintas flotando hasta 15 m
+  // sobre el terreno real, media 3 m en el dump de Valparaíso). Es una copia: el corte de abajo no la altera.
+  const G = blur(Float32Array.from(out), w, h, 1, 1);
   const gG: HeightGrid = { ...g, data: G };
   const hAt = (x: number, z: number) => bilinear(gG, x, -z);
   let totalLen = 0;
