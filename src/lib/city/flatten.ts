@@ -235,6 +235,9 @@ export function flattenTerrain(src: HeightGrid, data: CityData): { grid: HeightG
         p[i] = sum / c;
       }
     }
+    // la cinta no puede quedar colgada: el suavizado promedia barrancos/orillas (extremos junto a puentes y cauces)
+    // y dejaba tramos hasta 11 m sobre el suelo. Se limita a +2.5 m sobre la estimación de suelo local.
+    for (let i = 0; i < p.length; i++) p[i] = Math.min(p[i], hAt(S[i][0], S[i][1]) + 2.5);
     profiles.push({ pts: S, y: p, width: r.width, cls: r.cls });
     // los triángulos que cubren el borde de la cinta tienen vértices hasta ~1.41 celdas lejos: todos deben quedar bajo ella
     const hard = half + 1.45 * sp + 0.3;
