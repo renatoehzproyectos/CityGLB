@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { Map as LeafletMap, Rectangle } from "leaflet";
-import { bboxFromCenter, bboxSizeMeters, formatSpan, validateBBox } from "@/lib/city/geo";
-import type { BBox } from "@/lib/city/types";
+import { bboxFromCenter, bboxSizeMeters, formatSpan, validateBBox } from "@/lib/city/core/geo";
+import type { BBox } from "@/lib/city/core/types";
 import { cn } from "@/lib/utils";
 
 type Props = {
@@ -89,7 +89,7 @@ export function MapPicker({ bbox, boxSizeM, focusSerial, onBbox, className }: Pr
       mapRef.current = null;
       rectRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, []);
 
   // Focus / preset change: re-center map on the box

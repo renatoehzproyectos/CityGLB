@@ -1,4 +1,4 @@
-"""Constantes compartidas. DEBEN coincidir con src/lib/city/ai-schema.ts."""
+"""Constantes compartidas. DEBEN coincidir con src/lib/city/ai/ai-schema.ts."""
 ROOF_SHAPES = ["flat", "gabled", "hipped", "pyramidal", "dome"]
 MATERIALS = ["brick", "concrete", "glass", "stucco", "stone", "metal", "wood"]
 

@@ -1,0 +1,14 @@
+node_modules
+dist
+.output
+.vercel
+.nitro
+.tanstack
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+ml/.venv
+ml/data
+ml/data_*
+__pycache__

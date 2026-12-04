@@ -17,9 +17,14 @@
     "typecheck": "tsc --noEmit",
     "check:scenes": "node scripts/scene-checks.mjs",
     "check:auth": "node scripts/check-auth-invariant.mjs",
-    "test": "node --test 'scripts/**/*.test.mjs' && node --experimental-strip-types --test src/lib/app-data/app-data.test.ts src/lib/auth/gate-identity.test.ts",
+    "test": "npm run test:core && npm run test:platform",
     "lint": "eslint .",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "test:core": "node --test scripts/browser-smoke-verdict.test.mjs scripts/preview.test.mjs scripts/sign-out-plan.test.mjs && node --experimental-strip-types --test src/lib/app-data/app-data.test.ts src/lib/auth/gate-identity.test.ts",
+    "test:platform": "node --test scripts/brand-check.test.mjs scripts/check-auth-invariant.test.mjs scripts/grok-pwa-plugin.test.mjs scripts/migration-plan.test.mjs scripts/with-app-env.test.mjs scripts/write-atomic.test.mjs",
+    "verify": "node scripts/verify.mjs",
+    "prune-imports": "node scripts/prune-imports.mjs",
+    "lint:fix": "eslint . --fix"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.4",
@@ -89,6 +94,7 @@
     "@types/react-dom": "^19.2.0",
     "@types/three": "^0.185.4",
     "@vitejs/plugin-react": "^5.2.0",
+    "esbuild": "^0.28.2",
     "eslint": "^9.20.0",
     "eslint-config-prettier": "^10.1.1",
     "eslint-plugin-prettier": "^5.2.6",

@@ -1,4 +1,4 @@
-"""Port EXACTO de src/lib/city/street-select.ts y street-color.ts.
+"""Port EXACTO de src/lib/city/ai/street-select.ts y ai/street-color.ts.
 Si cambias uno, cambia el otro: el entrenamiento debe ver los mismos recortes que la app."""
 import math
 

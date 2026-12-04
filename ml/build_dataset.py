@@ -26,7 +26,7 @@ from PIL import Image, ImageDraw
 
 from common import INPUT_SIZE, LEVEL_HEIGHT_M, WINDOW_M, material_index, roof_index
 
-OVERTURE_RELEASE = "2026-08-19.0"  # mantener igual que src/lib/city/parse-overture.ts
+OVERTURE_RELEASE = "2026-08-19.0"  # mantener igual que src/lib/city/data/parse-overture.ts
 ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
 TS = 256
 _RING = re.compile(r"\(([^()]*)\)")

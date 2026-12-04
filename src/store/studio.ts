@@ -1,20 +1,20 @@
 import { dlog, startSession, timedAsync } from "@/lib/debug-log";
 import { create } from "zustand";
-import { fetchOvertureLayerFn } from "@/lib/city/fetch-overture";
-import { bboxFromCenter, bboxSizeMeters, formatSpan, normalizeBBox, validateBBox } from "@/lib/city/geo";
-import { cfg } from "@/lib/city/config";
-import { DEFAULT_PRESET } from "@/lib/city/presets";
-import type { RealisticOptions } from "@/lib/city/build-scene";
-import type { BBox, CityData, CityStats, PlaceHit, StudioStatus } from "@/lib/city/types";
-import { searchPlaces, fetchCity } from "@/lib/city/fetch-city";
-import { getCityAssets } from "@/lib/city/prefetch";
-import { fetchCityTiled } from "@/lib/city/tiles";
-import { createTileAiEnricher } from "@/lib/city/ai-enrich";
-import { fetchLandLayersFn } from "@/lib/city/fetch-overture";
-import { attachLandData } from "@/lib/city/land-data";
-import { createTileStreetEnricher, prefetchStreetList } from "@/lib/city/street-enrich";
-import { loadFacadeNet } from "@/lib/city/facade-net";
-import { loadBuildingNet } from "@/lib/city/building-net";
+import { fetchOvertureLayerFn } from "@/lib/city/data/fetch-overture";
+import { bboxFromCenter, bboxSizeMeters, formatSpan, normalizeBBox, validateBBox } from "@/lib/city/core/geo";
+import { cfg } from "@/lib/city/core/config";
+import { DEFAULT_PRESET } from "@/lib/city/core/presets";
+import type { RealisticOptions } from "@/lib/city/scene/build-scene";
+import type { BBox, CityData, CityStats, PlaceHit, StudioStatus } from "@/lib/city/core/types";
+import { searchPlaces, fetchCity } from "@/lib/city/data/fetch-city";
+import { getCityAssets } from "@/lib/city/data/prefetch";
+import { fetchCityTiled } from "@/lib/city/data/tiles";
+import { createTileAiEnricher } from "@/lib/city/ai/ai-enrich";
+import { fetchLandLayersFn } from "@/lib/city/data/fetch-overture";
+import { attachLandData } from "@/lib/city/data/land-data";
+import { createTileStreetEnricher, prefetchStreetList } from "@/lib/city/ai/street-enrich";
+import { loadFacadeNet } from "@/lib/city/ai/facade-net";
+import { loadBuildingNet } from "@/lib/city/ai/building-net";
 import { toast } from "sonner";
 
 type Layers = {
@@ -244,8 +244,8 @@ export const useStudio = create<StudioState>((set, get) => ({
       void Promise.all([
         import("three"),
         import("three/addons/controls/OrbitControls.js"),
-        import("@/lib/city/build-scene"),
-        import("@/lib/city/export-glb"),
+        import("@/lib/city/scene/build-scene"),
+        import("@/lib/city/export/export-glb"),
       ]).catch(() => {});
 
       // IA y fotos de calle en PIPELINE: cada tesela se analiza en cuanto llega del servidor, mientras

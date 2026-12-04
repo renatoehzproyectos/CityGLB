@@ -1,8 +1,8 @@
-import type { RealisticOptions } from "@/lib/city/build-scene";
+import type { RealisticOptions } from "@/lib/city/scene/build-scene";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CityData, CityStats } from "@/lib/city/types";
-import { bboxSizeMeters } from "@/lib/city/geo";
-import { cityFilename } from "@/lib/city/filename";
+import type { CityData, CityStats } from "@/lib/city/core/types";
+import { bboxSizeMeters } from "@/lib/city/core/geo";
+import { cityFilename } from "@/lib/city/core/filename";
 import {
   createVehicleController,
   updateFollowCamera,
@@ -10,14 +10,15 @@ import {
   type PlayMode,
   type VehicleController,
   type VehicleInput,
-} from "@/lib/city/vehicle";
+} from "@/lib/city/game/vehicle";
 import { VehicleHud } from "@/components/vehicle-hud";
 import { GameHud, type Telemetry } from "@/components/game-hud";
-import { createMinimap, type Minimap } from "@/lib/city/minimap";
-import { sampleHeight } from "@/lib/city/elevation";
+import { createMinimap, type Minimap } from "@/lib/city/game/minimap";
+import { sampleHeight } from "@/lib/city/terrain/elevation";
 import { cn } from "@/lib/utils";
 import { useStudio } from "@/store/studio";
 import { dlog } from "@/lib/debug-log";
+import { createLights, createRenderer, createSky } from "@/components/viewer/scene-setup";
 import { toast } from "sonner";
 
 type Layers = {
@@ -100,7 +101,7 @@ export function CityViewer({
     orbit: import("three/addons/controls/OrbitControls.js").OrbitControls;
     renderer: import("three").WebGLRenderer;
     city: CityData;
-    heightGrid: import("@/lib/city/elevation").HeightGrid | null | undefined;
+    heightGrid: import("@/lib/city/terrain/elevation").HeightGrid | null | undefined;
     spawnMarker: import("three").Mesh | null;
   } | null>(null);
 
@@ -153,8 +154,8 @@ export function CityViewer({
       dlog.stage("[visor] arranca: cargando three/escena");
       const THREE = await import("three");
       const { OrbitControls } = await import("three/addons/controls/OrbitControls.js");
-      const { buildCityMeshes, disposeCityMeshes } = await import("@/lib/city/build-scene");
-      const { exportGroupToGlb, downloadBuffer } = await import("@/lib/city/export-glb");
+      const { buildCityMeshes, disposeCityMeshes } = await import("@/lib/city/scene/build-scene");
+      const { exportGroupToGlb, downloadBuffer } = await import("@/lib/city/export/export-glb");
       if (dead || !hostRef.current) return;
 
       dlog.stage("[visor] módulos listos");
@@ -163,43 +164,8 @@ export function CityViewer({
 
       const scene = new THREE.Scene();
 
-      // Sky gradient (horizon haze → zenith blue) instead of a flat void, plus
-      // matching fog color so distant geometry fades into the same atmosphere
-      // rather than a black wall. Built once as a small vertical canvas.
-      const skyCanvas = document.createElement("canvas");
-      skyCanvas.width = 2;
-      skyCanvas.height = 128;
-      const skyCtx = skyCanvas.getContext("2d")!;
-      const grad = skyCtx.createLinearGradient(0, 0, 0, 128);
-      grad.addColorStop(0, "#3d6fb0"); // zenith
-      grad.addColorStop(0.55, "#a8c7e0"); // mid sky
-      grad.addColorStop(0.82, "#dbe8ee"); // haze near horizon
-      grad.addColorStop(1, "#eef3f2"); // horizon
-      skyCtx.fillStyle = grad;
-      skyCtx.fillRect(0, 0, 2, 128);
       const atmosphere = Boolean(realisticRef.current?.atmosphere);
-      let skyTex: import("three").Texture;
-      if (atmosphere) {
-        const { createSkyTexture } = await import("@/lib/city/sky");
-        skyTex = createSkyTexture();
-      } else {
-        skyTex = new THREE.CanvasTexture(skyCanvas);
-        skyTex.colorSpace = THREE.SRGBColorSpace;
-      }
-      const skyGeo = new THREE.SphereGeometry(6000, 24, 16);
-      const skyMat = new THREE.MeshBasicMaterial({
-        map: skyTex,
-        side: THREE.BackSide,
-        fog: false,
-        depthWrite: false,
-      });
-      const skyMesh = new THREE.Mesh(skyGeo, skyMat);
-      skyMesh.name = "sky";
-      skyMesh.renderOrder = -10;
-      scene.add(skyMesh);
-      scene.background = new THREE.Color(0xdbe8ee);
-      scene.fog = atmosphere ? new THREE.Fog(0xe2d8c6, 700, 6000) : new THREE.Fog(0xd7e6ea, 500, 3200);
-      if (atmosphere) scene.background = new THREE.Color(0xe2d8c6);
+      const { skyTex, skyGeo, skyMat } = await createSky(THREE, scene, atmosphere);
 
       const camera = new THREE.PerspectiveCamera(50, 1, 0.5, 8000);
       const { width, depth } = bboxSizeMeters(city.bbox);
@@ -207,87 +173,15 @@ export function CityViewer({
       camera.position.set(span * 0.55, span * 0.42, span * 0.7);
 
       const isMobile = host.clientWidth < 500 || /Android|iPhone|iPad/i.test(navigator.userAgent);
-      const tryCreateRenderer = (opts: ConstructorParameters<typeof THREE.WebGLRenderer>[0]) => {
-        try {
-          const r = new THREE.WebGLRenderer(opts);
-          if (!r.getContext()) {
-            r.dispose();
-            return null;
-          }
-          return r;
-        } catch {
-          return null;
-        }
-      };
-      let renderer =
-        tryCreateRenderer({
-          antialias: !isMobile,
-          alpha: false,
-          powerPreference: isMobile ? "low-power" : "high-performance",
-          failIfMajorPerformanceCaveat: false,
-        }) ??
-        tryCreateRenderer({
-          antialias: false,
-          alpha: false,
-          powerPreference: "low-power",
-          failIfMajorPerformanceCaveat: false,
-        });
+      const renderer = createRenderer(THREE, host, { isMobile, atmosphere });
       if (!renderer) {
         onErrorRef.current(
           "WebGL failed to start (GPU context limit). Try a smaller area, turn off satellite, or reload the page.",
         );
         return;
       }
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 2));
-      renderer.setSize(host.clientWidth, host.clientHeight);
-      renderer.outputColorSpace = THREE.SRGBColorSpace;
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.05;
-      renderer.shadowMap.enabled = !isMobile || atmosphere;
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      host.appendChild(renderer.domElement);
-      renderer.domElement.style.display = "block";
-      renderer.domElement.style.width = "100%";
-      renderer.domElement.style.height = "100%";
-      renderer.domElement.style.touchAction = "none";
-      renderer.domElement.style.userSelect = "none";
-      renderer.domElement.style.setProperty("-webkit-user-select", "none");
-      renderer.domElement.style.setProperty("-webkit-touch-callout", "none");
-      renderer.domElement.addEventListener("contextmenu", (e) => e.preventDefault());
 
-      const hemi = atmosphere
-        ? new THREE.HemisphereLight(0xb9d0e8, 0x7a6552, 0.8)
-        : new THREE.HemisphereLight(0xcfe0ee, 0x3a342c, 0.9);
-      scene.add(hemi);
-      const dir = atmosphere
-        ? new THREE.DirectionalLight(0xffe0b8, 2.1)
-        : new THREE.DirectionalLight(0xfff1e0, 1.35);
-      // Sol cálido y bajo (~30°) para sombras largas, como en el reel.
-      if (atmosphere) dir.position.set(span * 0.75, span * 0.5, span * 0.35);
-      else dir.position.set(span * 0.4, span * 0.9, span * 0.25);
-      dir.target.position.set(0, 0, 0);
-      scene.add(dir);
-      scene.add(dir.target);
-      if (renderer.shadowMap.enabled) {
-        dir.castShadow = true;
-        dir.shadow.mapSize.set(isMobile ? 1024 : 2048, isMobile ? 1024 : 2048);
-        const shadowSpan = Math.min(span * 0.8, 1400);
-        dir.shadow.camera.left = -shadowSpan;
-        dir.shadow.camera.right = shadowSpan;
-        dir.shadow.camera.top = shadowSpan;
-        dir.shadow.camera.bottom = -shadowSpan;
-        dir.shadow.camera.near = span * 0.05;
-        dir.shadow.camera.far = span * 2.2;
-        dir.shadow.bias = -0.0006;
-        dir.shadow.normalBias = 0.4;
-      }
-      // Stronger ambient so satellite albedo stays readable from above
-      // (ACES tone-mapping otherwise crushes photo textures into mud).
-      const ambient = new THREE.AmbientLight(0xffffff, satellite ? 0.35 : 0.22);
-      scene.add(ambient);
-      if (satellite) {
-        renderer.toneMappingExposure = 1.2;
-      }
+      const { hemi, dir, ambient } = createLights(THREE, scene, renderer, { span, atmosphere, satellite, isMobile });
 
       let meshes: Awaited<ReturnType<typeof buildCityMeshes>>;
       try {
@@ -392,7 +286,7 @@ export function CityViewer({
       // ---- Minimapa y paquete de datos para motores de juego
       minimapRef.current = createMinimap(city);
       gamePackRef.current = async () => {
-        const { buildGamePack } = await import("@/lib/city/game-pack");
+        const { buildGamePack } = await import("@/lib/city/game/game-pack");
         const zip = await buildGamePack(city, meshes.heightGrid, { sceneTreePoints: meshes.treePoints });
         const buf = zip.buffer.slice(zip.byteOffset, zip.byteOffset + zip.byteLength) as ArrayBuffer;
         downloadBuffer(buf, cityFilename(city.placeName).replace(/\.glb$/, "-gamepack.zip"), "application/zip");
@@ -571,7 +465,7 @@ export function CityViewer({
         downloadBuffer(buf, filename);
       });
       onDumpReadyRef.current?.(async () => {
-        const { buildCityDump, cityDumpFilename, downloadDump } = await import("@/lib/city/city-dump");
+        const { buildCityDump, cityDumpFilename, downloadDump } = await import("@/lib/city/export/city-dump");
         const st = useStudio.getState();
         const lines = buildCityDump(city, meshes, {
           "capas visibles": layersRef.current,

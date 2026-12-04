@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, LoaderCircle, Sun } from "lucide-react";
-import type { Minimap } from "@/lib/city/minimap";
-import type { PlayMode } from "@/lib/city/vehicle";
+import type { Minimap } from "@/lib/city/game/minimap";
+import type { PlayMode } from "@/lib/city/game/vehicle";
 import { cn } from "@/lib/utils";
 
 export type Telemetry = { x: number; z: number; heading: number; speed: number; agl: number; elev: number };

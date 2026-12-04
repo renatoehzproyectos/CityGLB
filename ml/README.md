@@ -46,7 +46,7 @@ espaciales (~500 m), así que las métricas no se inflan por vecindad.
 
 ## Notas de diseño
 
-- Las clases viven en `ml/common.py` y `src/lib/city/ai-schema.ts`; deben coincidir (el visor lo
+- Las clases viven en `ml/common.py` y `src/lib/city/ai/ai-schema.ts`; deben coincidir (el visor lo
   comprueba y rechaza un modelo incompatible).
 - Si cambias `INPUT_SIZE` o `WINDOW_M`, reentrena: el visor los lee del `.json`.
 - Mejora típica: más ciudades, más épocas, y datos de zonas con alturas verificadas.
@@ -60,7 +60,7 @@ recorte de una foto de calle de Mapillary. Es un fine-tuning de MobileNetV3-smal
 porque hay pocos edificios con material etiquetado en Overture.
 
 Flujo: `build_facade_dataset.py` (Overture + Mapillary) → `train_facade.py` → `facade-net.onnx` + `.json`.
-`street.py` es un port exacto de `street-select.ts` / `street-color.ts`: la app y el entrenamiento
+`street.py` es un port exacto de `ai/street-select.ts` / `ai/street-color.ts`: la app y el entrenamiento
 recortan igual (verificado: misma selección, mismo color, remuestreo a ≤1/255 de PIL).
 
     export MAPILLARY_TOKEN='MLY|...'

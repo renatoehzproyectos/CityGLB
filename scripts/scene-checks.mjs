@@ -1,4 +1,4 @@
-// Empaqueta y ejecuta src/lib/city/scene-checks.ts (usa esbuild, que ya viene con vite).
+// Empaqueta y ejecuta src/lib/city/scene/scene-checks.ts (usa esbuild, que ya viene con vite).
 import { build } from "esbuild";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 
 const out = join(mkdtempSync(join(tmpdir(), "scene-checks-")), "run.mjs");
 await build({
-  entryPoints: ["src/lib/city/scene-checks.ts"],
+  entryPoints: ["src/lib/city/scene/scene-checks.ts"],
   bundle: true,
   platform: "node",
   format: "esm",

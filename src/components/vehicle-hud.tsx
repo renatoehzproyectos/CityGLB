@@ -1,6 +1,6 @@
 import { useCallback, useRef } from "react";
-import type { PlayMode, VehicleInput } from "@/lib/city/vehicle";
-import { EMPTY_INPUT } from "@/lib/city/vehicle";
+import type { PlayMode, VehicleInput } from "@/lib/city/game/vehicle";
+import { EMPTY_INPUT } from "@/lib/city/game/vehicle";
 import { cn } from "@/lib/utils";
 
 type Props = {
