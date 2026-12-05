@@ -18,14 +18,8 @@ export type BuildingFeature = {
   facade?: import("../buildings/roof-data").RGB;
   /** La altura viene de los datos (height / niveles), no de una estimación por huella. */
   heightKnown?: boolean;
-  /** Material de fachada (IA); decide la textura. */
-  material?: import("../ai/ai-schema").FacadeMaterial;
-  /** Algún campo de este edificio fue estimado por IA a partir de la imagen aérea. */
-  ai?: boolean;
-  /** El color de fachada viene de una foto de calle (Mapillary). */
-  street?: boolean;
-  /** El material de fachada viene del modelo propio sobre la foto de calle (manda sobre el aéreo). */
-  streetMaterial?: boolean;
+  /** Material de fachada; decide la textura. */
+  material?: import("./facade-material").FacadeMaterial;
 };
 
 /** Cuerpo de agua real (Overture base/water), en metros locales. rings[0] = exterior, el resto islas. */
@@ -49,12 +43,7 @@ export type RoadFeature = {
   surface?: string;
   /** ancho real (Overture width_rules) en m, cuando existe */
   realWidth?: number;
-  /** Ancho/posición corregidos con la máscara del modelo de vías (ai/road-enrich). */
-  ai?: boolean;
 };
-
-/** Salida de VegNet en una posición (m locales): [prob. árbol, prob. vegetación baja, altura de dosel en m]; null = no analizado. */
-export type VegMask = { sample(x: number, z: number): [number, number, number] | null };
 
 export type CityData = {
   origin: { lon: number; lat: number };
@@ -76,7 +65,6 @@ export type CityStats = {
   buildings: number;
   vertices: number;
   /** Edificios con datos estimados por IA. */
-  aiBuildings?: number;
   trees?: number;
   /** Árboles dibujados con modelo 3D (el resto, malla simple). */
   treeModels?: number;
@@ -84,8 +72,6 @@ export type CityStats = {
   waterBodies?: number;
   bridges?: number;
   tunnels?: number;
-  streetBuildings?: number;
-  streetMaterials?: number;
 };
 
 export type PlaceHit = {

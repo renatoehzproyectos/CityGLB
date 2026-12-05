@@ -4,7 +4,7 @@
  * tiñe, así un mismo material sirve para muchos colores.
  */
 import * as THREE from "three";
-import type { FacadeMaterial } from "../ai/ai-schema";
+import type { FacadeMaterial } from "../core/facade-material";
 import type { RGB } from "./roof-data";
 
 /** Color base cuando la IA da material pero no color de fachada. */

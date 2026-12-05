@@ -29,14 +29,6 @@ export function ControlPanel({ exportFn, dumpFn }: Props) {
   const stats = useStudio((s) => s.stats);
   const layers = useStudio((s) => s.layers);
   const satellite = useStudio((s) => s.satellite);
-  const streetColors = useStudio((s) => s.streetColors);
-  const setStreetColors = useStudio((s) => s.setStreetColors);
-  const aiBuildings = useStudio((s) => s.aiBuildings);
-  const aiRoads = useStudio((s) => s.aiRoads);
-  const setAiRoads = useStudio((s) => s.setAiRoads);
-  const aiVegetation = useStudio((s) => s.aiVegetation);
-  const setAiVegetation = useStudio((s) => s.setAiVegetation);
-  const setAiBuildings = useStudio((s) => s.setAiBuildings);
   const realistic = useStudio((s) => s.realistic);
   const setRealistic = useStudio((s) => s.setRealistic);
   const setRealisticMode = useStudio((s) => s.setRealisticMode);
@@ -232,24 +224,6 @@ export function ControlPanel({ exportFn, dumpFn }: Props) {
                 <dl className="grid grid-cols-2 gap-x-3 gap-y-2 font-mono text-xs tabular-nums text-fg">
                   <dt className="text-muted">Buildings</dt>
                   <dd className="text-right">{stats.buildings.toLocaleString()}</dd>
-                  {(stats.aiBuildings ?? 0) > 0 && (
-                    <>
-                      <dt className="text-muted">AI-enriched</dt>
-                      <dd className="text-right">{(stats.aiBuildings ?? 0).toLocaleString()}</dd>
-                    </>
-                  )}
-                  {(stats.streetBuildings ?? 0) > 0 && (
-                    <>
-                      <dt className="text-muted">Street-photo colors</dt>
-                      <dd className="text-right">{(stats.streetBuildings ?? 0).toLocaleString()}</dd>
-                    </>
-                  )}
-                  {(stats.streetMaterials ?? 0) > 0 && (
-                    <>
-                      <dt className="text-muted">Street-photo materials</dt>
-                      <dd className="text-right">{(stats.streetMaterials ?? 0).toLocaleString()}</dd>
-                    </>
-                  )}
                   {(stats.trees ?? 0) > 0 && (
                     <>
                       <dt className="text-muted">Trees</dt>
@@ -318,42 +292,6 @@ export function ControlPanel({ exportFn, dumpFn }: Props) {
                 />
                 <p className="text-[10px] leading-snug text-subtle">
                   Esri World Imagery · no API key · remeshes the scene
-                </p>
-                <RowSwitch
-                  label="Fachadas reales (color y material, fotos de calle)"
-                  checked={streetColors}
-                  onCheckedChange={setStreetColors}
-                />
-                <p className="text-[10px] leading-snug text-subtle">
-                  Toma el color de cada fachada de la foto de calle más cercana y, si existe facade-net.onnx en
-                  /models, también su material. Requiere MAPILLARY_TOKEN en el servidor. Imágenes: Mapillary, CC BY-SA.
-                </p>
-                <RowSwitch
-                  label="IA propia de edificios (altura, techo, material)"
-                  checked={aiBuildings}
-                  onCheckedChange={setAiBuildings}
-                />
-                <p className="text-[10px] leading-snug text-subtle">
-                  Modelo entrenado por ustedes (ml/), ejecutado en el navegador sobre la imagen aérea. Solo
-                  completa lo que los datos no traen. Requiere public/models/building-net.onnx · regenera la escena.
-                </p>
-                <RowSwitch
-                  label="IA propia de vías (ancho y posición)"
-                  checked={aiRoads}
-                  onCheckedChange={setAiRoads}
-                />
-                <p className="text-[10px] leading-snug text-subtle">
-                  Segmenta la calzada en la imagen aérea y corrige el ancho y la posición de cada vía respecto de
-                  Overture (nunca pisa un ancho real). Requiere public/models/road-net.onnx · regenera la escena.
-                </p>
-                <RowSwitch
-                  label="IA propia de vegetación (árboles, altura, césped)"
-                  checked={aiVegetation}
-                  onCheckedChange={setAiVegetation}
-                />
-                <p className="text-[10px] leading-snug text-subtle">
-                  Segmenta árbol / césped en la imagen aérea y estima la altura de cada árbol; donde no analiza,
-                  se usa el detector por color. Requiere public/models/veg-net.onnx · regenera la escena.
                 </p>
                 <div className="mt-2 flex flex-col gap-2 border-t border-border pt-3">
                   <RowSwitch

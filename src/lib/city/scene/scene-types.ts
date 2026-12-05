@@ -38,7 +38,7 @@ export type CityMeshes = {
   update?: (timeSec: number) => void;
   /** Pasa al agua el sol y el cielo de la escena para sus reflejos. */
   configureWater?: (c: WaterConfig) => void;
-  stats: { buildings: number; vertices: number; aiBuildings: number; trees: number; treeModels: number; grassPatches: number; waterBodies: number; bridges: number; tunnels: number; streetBuildings: number; streetMaterials: number };
+  stats: { buildings: number; vertices: number; trees: number; treeModels: number; grassPatches: number; waterBodies: number; bridges: number; tunnels: number };
   heightGrid?: HeightGrid | null;
   /** Datos intermedios de la generación, solo para el volcado .txt de depuración. */
   debug?: SceneDebug;

@@ -471,10 +471,6 @@ export function CityViewer({
           "capas visibles": layersRef.current,
           "satélite": st.satellite,
           "modo realista": st.realistic,
-          "IA de edificios": st.aiBuildings,
-          "IA de vías": st.aiRoads,
-          "IA de vegetación": st.aiVegetation,
-          "colores de calle": st.streetColors,
           "tamaño de caja (m)": st.boxSizeM,
         });
         return downloadDump(lines, cityDumpFilename(city.placeName));

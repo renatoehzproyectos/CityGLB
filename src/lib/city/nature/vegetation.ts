@@ -5,12 +5,11 @@
  *     no pasar de MAX_TREES en bosques enormes.
  *  3. Árboles reales de Overture/OSM (puntos) tienen prioridad sobre los detectados.
  *  4. Color de cada copa = color real de la imagen en ese punto.
- * Detección clásica por color; donde hay VegNet (`vegMask`) el modelo decide copa/césped y aporta radio y altura reales,
- * y el detector clásico solo cubre lo que el modelo no analizó.
+ * Detección clásica por color.
  */
 import * as THREE from "three";
 import type { RoofSampler } from "../buildings/roofs";
-import type { CityData, VegMask } from "../core/types";
+import type { CityData } from "../core/types";
 import { buildRoadIndex, pushOffRoads } from "../roads/roads";
 
 export type Tree = {
@@ -25,48 +24,6 @@ export type Tree = {
   /** altura real de dosel en m (solo si la dio VegNet; si no, se estima del radio) */
   h?: number;
 };
-
-/** Clasificación por IA remuestreada a la malla de análisis (w×h). `known[i]=0` → ahí manda el detector clásico. */
-export type AiVeg = { tree: Uint8Array; low: Uint8Array; /** metros × 4 */ hgt: Uint8Array; known: Uint8Array };
-const AI_T = 128; // probabilidad 0,5
-
-export function rasterizeVegMask(mask: VegMask, ext: CityData["extent"], w: number, h: number): AiVeg | null {
-  const W = ext.maxX - ext.minX, D = ext.maxZ - ext.minZ;
-  const ai: AiVeg = { tree: new Uint8Array(w * h), low: new Uint8Array(w * h), hgt: new Uint8Array(w * h), known: new Uint8Array(w * h) };
-  let known = 0;
-  for (let py = 0; py < h; py++) {
-    const z = ext.minZ + ((py + 0.5) / h) * D;
-    for (let px = 0; px < w; px++) {
-      const s = mask.sample(ext.minX + ((px + 0.5) / w) * W, z);
-      if (!s) continue;
-      const i = py * w + px;
-      ai.known[i] = 1;
-      ai.tree[i] = Math.round(s[0] * 255);
-      ai.low[i] = Math.round(s[1] * 255);
-      ai.hgt[i] = Math.min(255, Math.round(s[2] * 4));
-      known++;
-    }
-  }
-  return known ? ai : null;
-}
-
-/** Radio de copa medido en la máscara: mediana de 8 rayos hasta salir de la copa (robusta a copas vecinas pegadas). */
-function crownRadius(mask: Uint8Array, w: number, h: number, cx: number, cy: number, mPerPx: number): number {
-  const maxLen = Math.max(2, Math.round(10 / mPerPx));
-  const lens: number[] = [];
-  for (let k = 0; k < 8; k++) {
-    const a = (k * Math.PI) / 4, dx = Math.cos(a), dy = Math.sin(a);
-    let t = 0;
-    while (t < maxLen) {
-      const x = Math.round(cx + dx * (t + 1)), y = Math.round(cy + dy * (t + 1));
-      if (x < 0 || y < 0 || x >= w || y >= h || !mask[y * w + x]) break;
-      t++;
-    }
-    lens.push(t + 0.5);
-  }
-  lens.sort((p, q) => p - q);
-  return ((lens[3] + lens[4]) / 2) * mPerPx;
-}
 
 export const MAX_TREES = 14000;
 const EXG_T = 0.1;
@@ -101,7 +58,6 @@ export function detectCanopy(
   exclude: Uint8Array | null,
   maxTrees = MAX_TREES,
   cover: Uint8Array | null = null,
-  ai: AiVeg | null = null,
 ): { px: number; py: number; r: number; color: [number, number, number]; lum: number; dens: number; h?: number }[] {
   const n = w * h;
   const mask = new Uint8Array(n);
@@ -109,14 +65,6 @@ export function detectCanopy(
   let N = 0;
   for (let i = 0; i < n; i++) {
     if (exclude && exclude[i]) continue;
-    if (ai && ai.known[i]) { // el modelo manda donde analizó: copa si P(árbol) ≥ 0,5; puntúa más alto lo más probable y más alto
-      if (ai.tree[i] >= AI_T) {
-        mask[i] = 1;
-        dark[i] = (ai.tree[i] / 255) * 0.5 + (Math.min(ai.hgt[i] / 4, 25) / 25) * 0.5;
-        N++;
-      }
-      continue;
-    }
     const r = rgba[i * 4], g = rgba[i * 4 + 1], b = rgba[i * 4 + 2];
     const s = r + g + b;
     if (s < 45) continue;
@@ -214,23 +162,10 @@ export function detectCanopy(
     const dens = wA > 0 ? box(iM, bx - dR, by - dR, bx + dR + 1, by + dR + 1) / wA : 0;
     const size = 0.8 + 0.45 * hashN(bx * 0.53, by * 0.29); // copas de tamaños distintos
     const idx = out.length;
-    let rM = Math.min(6.5, Math.max(1.5, cell * mPerPx * 0.62 * size));
-    let hM: number | undefined;
-    if (ai && ai.known[by * w + bx] && mask[by * w + bx]) {
-      // radio medido en la máscara (acotado por el espaciado: en bosque continuo no hay copas aisladas) y altura media del modelo
-      rM = Math.min(9, Math.max(1.2, Math.min(crownRadius(mask, w, h, bx, by, mPerPx), cell * mPerPx * 0.85)));
-      let hs = 0, hn = 0;
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-        const xx = Math.min(w - 1, Math.max(0, bx + dx)), yy = Math.min(h - 1, Math.max(0, by + dy));
-        if (ai.known[yy * w + xx]) { hs += ai.hgt[yy * w + xx]; hn++; }
-      }
-      const m = hn ? hs / hn / 4 : 0;
-      if (m >= 2) hM = Math.min(40, m);
-    }
+    const rM = Math.min(6.5, Math.max(1.5, cell * mPerPx * 0.62 * size));
     out.push({
       px: bx, py: by,
       r: rM,
-      ...(hM ? { h: hM } : {}),
       color: [r / (k * 255), g / (k * 255), b / (k * 255)],
       lum: (r + g + b) / (k * 765),
       dens,
@@ -253,8 +188,7 @@ export function analyzeVegetation(
   data: CityData,
   sampler: RoofSampler | null,
   maxGrass = 9000,
-  vegMask?: VegMask,
-): { trees: Tree[]; grass: GrassPatch[]; coverUsed: boolean; /** fracción de la imagen analizada por IA */ aiCoverage: number } {
+): { trees: Tree[]; grass: GrassPatch[]; coverUsed: boolean } {
   const ext = data.extent;
   const W = ext.maxX - ext.minX, D = ext.maxZ - ext.minZ;
   const scale = Math.min(1, 2048 / Math.max(sat.width, sat.height));
@@ -266,7 +200,7 @@ export function analyzeVegetation(
   const ctx = c.getContext("2d", { willReadFrequently: true })!;
   ctx.drawImage(sat, 0, 0, w, h);
   let rgba: Uint8ClampedArray;
-  try { rgba = ctx.getImageData(0, 0, w, h).data; } catch { return { trees: [], grass: [], coverUsed: false, aiCoverage: 0 }; }
+  try { rgba = ctx.getImageData(0, 0, w, h).data; } catch { return { trees: [], grass: [], coverUsed: false }; }
 
   // Exclusión: edificios (con un margen de ~3 m por sombras/muros) y agua
   const ex = document.createElement("canvas");
@@ -312,10 +246,7 @@ export function analyzeVegetation(
     } catch { cover = null; }
   }
 
-  const ai = vegMask ? rasterizeVegMask(vegMask, ext, w, h) : null;
-  let aiCoverage = 0;
-  if (ai) { let k = 0; for (let i = 0; i < w * h; i++) k += ai.known[i]; aiCoverage = k / (w * h); }
-  const found = detectCanopy(rgba, w, h, mPerPx, exclude, MAX_TREES, cover, ai);
+  const found = detectCanopy(rgba, w, h, mPerPx, exclude, MAX_TREES, cover);
   const trees: Tree[] = [];
 
   // Árboles reales (puntos) primero
@@ -326,8 +257,7 @@ export function analyzeVegetation(
     const ix = Math.min(w - 1, Math.max(0, Math.floor(px(x)))), iz = Math.min(h - 1, Math.max(0, Math.floor(pz(z))));
     if (exclude[iz * w + ix]) continue;
     const col = sampler?.(x, z) ?? [0.2, 0.36, 0.16];
-    const hAi = ai && ai.known[iz * w + ix] && ai.hgt[iz * w + ix] / 4 >= 2 ? Math.min(40, ai.hgt[iz * w + ix] / 4) : undefined;
-    trees.push({ x, z, r: 2.6, color: col, lum: (col[0] + col[1] + col[2]) / 3, dens: 0.2, ...(hAi ? { h: hAi } : {}) });
+    trees.push({ x, z, r: 2.6, color: col, lum: (col[0] + col[1] + col[2]) / 3, dens: 0.2 });
     hash.set(key(x, z), true);
   }
   for (const f of found) {
@@ -358,9 +288,9 @@ export function analyzeVegetation(
     trees.push(...moved);
   }
   const grass = maxGrass > 0
-    ? detectGrass(rgba, w, h, mPerPx, exclude, cover, maxGrass, ai).map((g) => ({ ...g, x: g.x + ext.minX, z: g.z + ext.minZ }))
+    ? detectGrass(rgba, w, h, mPerPx, exclude, cover, maxGrass).map((g) => ({ ...g, x: g.x + ext.minX, z: g.z + ext.minZ }))
     : [];
-  return { trees, grass, coverUsed: !!cover, aiCoverage };
+  return { trees, grass, coverUsed: !!cover };
 }
 
 
@@ -380,17 +310,12 @@ export function detectGrass(
   exclude: Uint8Array | null,
   cover: Uint8Array | null,
   maxPatches: number,
-  ai: AiVeg | null = null,
 ): GrassPatch[] {
   const n = w * h;
   const isGrass = new Uint8Array(n);
   let N = 0;
   for (let i = 0; i < n; i++) {
     if (exclude && exclude[i]) continue;
-    if (ai && ai.known[i]) { // el modelo decide: vegetación baja y no árbol
-      if (ai.low[i] >= AI_T && ai.tree[i] < AI_T) { isGrass[i] = 1; N++; }
-      continue;
-    }
     const r = rgba[i * 4], g = rgba[i * 4 + 1], b = rgba[i * 4 + 2];
     const s = r + g + b;
     if (s < 60) continue;

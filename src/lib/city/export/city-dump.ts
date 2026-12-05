@@ -395,7 +395,7 @@ export function buildCityDump(city: CityData, meshes: CityMeshes | null, extra: 
   // ---- edificios
   sec(`EDIFICIOS (${city.buildings.length})`);
   city.buildings.forEach((b, i) => {
-    const flags = [b.heightKnown && "alturaReal", b.ai && "IA", b.street && "colorCalle", b.streetMaterial && "materialCalle"].filter(Boolean).join(",");
+    const flags = [b.heightKnown && "alturaReal"].filter(Boolean).join(",");
     let gmin = "NA", gmax = "NA", gmean = "NA";
     if (grid) {
       const hs = b.ring.map(([x, z]) => groundAt(grid, x, z)).filter((v): v is number => v != null);

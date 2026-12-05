@@ -5,12 +5,11 @@ import { buildingsGeometry } from "../buildings/building-geometry";
 import { createWindowNormalMap, createWindowTexture } from "../buildings/window-textures";
 import { flatTerrainGeometry, terrainGeometryFromGrid, heightAtFeature } from "../terrain/terrain-geometry";
 import type { CityMeshes, BuildSceneOptions } from "./scene-types";
-import type { FacadeMaterial } from "../ai/ai-schema";
+import type { FacadeMaterial } from "../core/facade-material";
 import { getCityAssets } from "../data/prefetch";
 import { createFacadeMaterial } from "../buildings/facade-materials";
 import { buildWaterMesh } from "../nature/water";
 import { analyzeVegetation } from "../nature/vegetation";
-import { getVegMask } from "../core/attachments";
 import { clipRoads, despikeGrid } from "../terrain/despike";
 import { flattenTerrain, type FlattenStats, type RoadProfile } from "../terrain/flatten";
 import type { Bridge } from "../roads/bridges";
@@ -300,8 +299,8 @@ export async function buildCityMeshes(
     try {
       onProgress?.(0.94, "Placing vegetation…");
       const veg = satCanvas
-        ? timed("analyzeVegetation", () => analyzeVegetation(satCanvas, vegData, roofSampler, undefined, getVegMask(data)))
-        : { trees: [], grass: [], coverUsed: false, aiCoverage: 0 };
+        ? timed("analyzeVegetation", () => analyzeVegetation(satCanvas, vegData, roofSampler))
+        : { trees: [], grass: [], coverUsed: false };
       const built = await buildVegetation(veg.trees, veg.grass, groundAt, {
         x: (data.extent.minX + data.extent.maxX) / 2,
         z: (data.extent.minZ + data.extent.maxZ) / 2,
@@ -360,15 +359,12 @@ export async function buildCityMeshes(
     stats: {
       buildings: data.buildings.length,
       vertices,
-      aiBuildings: data.buildings.reduce((n, b) => n + (b.ai ? 1 : 0), 0),
       trees: treeCount,
       treeModels,
       grassPatches,
       waterBodies,
       bridges: bridgeCount,
       tunnels: tunnelCount,
-      streetBuildings: data.buildings.reduce((n, b) => n + (b.street ? 1 : 0), 0),
-      streetMaterials: data.buildings.reduce((n, b) => n + (b.streetMaterial ? 1 : 0), 0),
     },
     heightGrid: grid,
     debug: {

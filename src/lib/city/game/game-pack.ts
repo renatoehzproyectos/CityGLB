@@ -187,7 +187,6 @@ export async function buildGamePack(city: CityData, grid: HeightGrid | null | un
           roof_shape: b.roof?.shape ?? null,
           material: b.material ?? null,
           facade_color: hex(b.facade as [number, number, number] | undefined),
-          ai_estimated: Boolean(b.ai),
         },
         geometry: {
           type: "Polygon",

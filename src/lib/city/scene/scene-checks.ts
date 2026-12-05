@@ -10,8 +10,6 @@ import { buildRibbons } from "../roads/ribbons";
 import { buildBridges, collectBridges } from "../roads/bridges";
 import { buildTunnels, planTunnels } from "../roads/tunnels";
 import { buildRoadIndex, pushOffRoads, roadWidth } from "../roads/roads";
-import { refineRoads, type RoadMask } from "../roads/road-refine";
-import { detectCanopy, detectGrass, rasterizeVegMask, type AiVeg } from "../nature/vegetation";
 import type { CityData } from "../core/types";
 
 type Result = { scene: string; name: string; ok: boolean; detail: string };
@@ -177,116 +175,6 @@ scene = "Ciudad plana con edificios";
   for (let i = 0; i < g.data.length; i++) dev = Math.max(dev, Math.abs(g.data[i] - 12));
   check("terreno plano se mantiene plano", dev < 0.6, `desviación máx ${dev.toFixed(2)} m`);
   check("plataformas por edificio", stats.pads === bs.length, `${stats.pads}/${bs.length}`);
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-scene = "Corrección de vías con máscara de IA (sintética)";
-{
-  /** Máscara con una franja de asfalto de ancho `w` centrada en z = cz (con hueco opcional de línea central). */
-  const strip = (cz: number, w: number, o: { gap?: number; all?: boolean } = {}): RoadMask => ({
-    sample: (x, z) => {
-      if (Math.abs(z) > 40 || Math.abs(x) > 400) return NaN;
-      if (o.all) return 1;
-      const d = Math.abs(z - cz);
-      if (o.gap && d < o.gap / 2) return 0.1;
-      return d < w / 2 ? 0.95 : 0.02;
-    },
-  });
-  const mk = (cls = "residential", extra: Record<string, unknown> = {}) =>
-    ({ cls, width: roadWidth(cls), bridge: false, tunnel: false, pts: [[-150, 0], [-50, 0], [50, 0], [150, 0]] as [number, number][], ...extra }) as unknown as import("../core/types").RoadFeature;
-  const z0 = (r: import("../core/types").RoadFeature) => r.pts.map((p) => p[1].toFixed(2)).join(",");
-
-  const a = mk();
-  const st = refineRoads([a], strip(3, 8));
-  check("ancho real medido en la imagen (6 → 8 m)", Math.abs(a.width - 8) <= 0.75, `ancho ${a.width} m`);
-  check("vía desplazada hacia donde está el asfalto (+3 m)", Math.abs(a.pts[1][1] - 3) < 0.4 && Math.abs(a.pts[2][1] - 3) < 0.4, `z medios ${z0(a)}`);
-  check("los extremos (cruces) no se mueven", a.pts[0][1] === 0 && a.pts[3][1] === 0, `extremos ${a.pts[0][1]}, ${a.pts[3][1]}`);
-  check("estadísticas coherentes", st.refined === 1 && st.shifted === 1 && st.widthChanged === 1, JSON.stringify(st));
-
-  const g = mk();
-  refineRoads([g], strip(0, 6, { gap: 0.8 }));
-  check("línea central/sombra (hueco de 0,8 m) no parte la calzada", g.width === 6 && g.ai !== true, `ancho ${g.width}, ai=${g.ai}`);
-
-  const rw = mk("residential", { realWidth: 5 });
-  refineRoads([rw], strip(2, 9));
-  check("nunca pisa un ancho real de Overture (sí corrige la posición)", rw.width === 6 && Math.abs(rw.pts[1][1] - 2) < 0.4, `ancho ${rw.width}, z ${z0(rw)}`);
-
-  const skip = [mk("footway"), mk("residential", { tunnel: true }), mk("residential", { bridge: true })];
-  const before = skip.map(z0), w0 = skip.map((r) => r.width);
-  refineRoads(skip, strip(3, 12));
-  check("senda, túnel y puente no se tocan", skip.every((r, i) => z0(r) === before[i] && r.width === w0[i]), "sin cambios");
-
-  const lot = mk();
-  refineRoads([lot], strip(0, 0, { all: true }));
-  check("asfalto contiguo (aparcamiento/plaza) → inconcluso, sin cambios", lot.width === 6 && z0(lot) === "0.00,0.00,0.00,0.00", `ancho ${lot.width}`);
-
-  const none = mk();
-  refineRoads([none], strip(0, 0.0001));
-  check("sin asfalto en la imagen → sin cambios", none.width === 6 && none.ai !== true, `ancho ${none.width}`);
-
-  const out = mk();
-  refineRoads([out], { sample: () => NaN });
-  check("zona no analizada (NaN) → sin cambios", out.width === 6 && out.ai !== true, `ancho ${out.width}`);
-
-  const dual = mk();
-  refineRoads([dual], strip(0, 22));
-  check("calzada doble/ancha implausible (22 m) se descarta", dual.width === 6, `ancho ${dual.width}`);
-
-  const cap = mk();
-  refineRoads([cap], strip(5, 6), { maxOffset: 4 });
-  check("desplazamiento limitado a ±4 m", Math.abs(cap.pts[1][1] - 4) < 0.01, `z ${z0(cap)}`);
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-scene = "Vegetación con IA (máscara sintética)";
-{
-  const W = 200, H = 200;
-  const blank = (): AiVeg => ({ tree: new Uint8Array(W * H), low: new Uint8Array(W * H), hgt: new Uint8Array(W * H), known: new Uint8Array(W * H) });
-  const gray = new Uint8ClampedArray(W * H * 4).fill(128); // imagen sin nada verde: el detector por color no vería nada
-  const crowns: [number, number, number][] = [[50, 50, 15], [150, 150, 25]]; // x, y, altura en m
-  const make = (knownFrom: (x: number) => boolean) => {
-    const ai = blank();
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const i = y * W + x;
-      ai.known[i] = knownFrom(x) ? 1 : 0;
-      for (const [cx, cy, h] of crowns) {
-        const d = Math.hypot(x - cx, y - cy);
-        if (d <= 3.5) { ai.tree[i] = Math.round(255 - d * 10); ai.hgt[i] = h * 4; }
-      }
-      if (x >= 100 && x < 190 && y >= 20 && y < 80) ai.low[i] = 220;
-    }
-    return ai;
-  };
-
-  const ai = make(() => true);
-  const trees = detectCanopy(gray, W, H, 1, null, 14000, null, ai);
-  check("el modelo encuentra las 2 copas aunque el color no las delate", trees.length === 2, `${trees.length} árboles`);
-  const near = (t: { px: number; py: number }, c: number[]) => Math.hypot(t.px - c[0], t.py - c[1]);
-  const t1 = trees.find((t) => near(t, crowns[0]) < 4), t2 = trees.find((t) => near(t, crowns[1]) < 4);
-  check("cada árbol cae sobre su copa", !!t1 && !!t2, trees.map((t) => `(${t.px},${t.py})`).join(" "));
-  check("altura real del modelo (15 m y 25 m)", !!t1?.h && !!t2?.h && Math.abs(t1.h - 15) < 1 && Math.abs(t2.h - 25) < 1, `${t1?.h?.toFixed(1)} y ${t2?.h?.toFixed(1)} m`);
-  check("radio medido en la máscara (≈3,5 m)", !!t1 && Math.abs(t1.r - 3.5) < 1.0, `r = ${t1?.r.toFixed(2)} m`);
-
-  const patches = detectGrass(gray, W, H, 1, null, null, 9000, ai);
-  const inLow = patches.every((g) => g.x >= 97 && g.x <= 193 && g.z >= 17 && g.z <= 83);
-  check("césped solo donde el modelo ve vegetación baja", patches.length > 20 && inLow, `${patches.length} parches, todos dentro: ${inLow}`);
-
-  // el modelo manda sobre el color: «verde» que el modelo dice que NO es árbol (techo verde, cultivo) no da árboles
-  const green = new Uint8ClampedArray(W * H * 4);
-  for (let i = 0; i < W * H; i++) { green[i * 4] = 30; green[i * 4 + 1] = 80; green[i * 4 + 2] = 30; green[i * 4 + 3] = 255; }
-  const none = blank(); none.known.fill(1);
-  check("el modelo veta falsos positivos del color", detectCanopy(green, W, H, 1, null, 14000, null, none).length === 0, "0 árboles sobre verde que el modelo descarta");
-  check("sin modelo, ese mismo verde sí da árboles (detector clásico intacto)", detectCanopy(green, W, H, 1, null, 14000, null, null).length > 50, "clásico activo");
-
-  // híbrido: modelo en la mitad izquierda, color en la derecha
-  const half = make((x) => x < 100);
-  const mixed = detectCanopy(green, W, H, 1, null, 14000, null, half);
-  const left = mixed.filter((t) => t.px < 100), right = mixed.filter((t) => t.px >= 100);
-  check("híbrido: izquierda por modelo (con altura), derecha por color (sin altura)", left.length === 1 && left[0].h !== undefined && right.length > 20 && right.every((t) => t.h === undefined), `izq ${left.length}, der ${right.length}`);
-
-  const ras = rasterizeVegMask({ sample: (x) => (x < 0 ? [0.5, 0.2, 12.5] : null) }, { minX: -100, maxX: 100, minZ: -100, maxZ: 100 }, 100, 100);
-  const known = ras ? ras.known.reduce((a, b) => a + b, 0) / ras.known.length : 0;
-  check("rasterizado de la máscara: cobertura, probabilidades y altura", !!ras && Math.abs(known - 0.5) < 0.02 && ras.tree[0] === 128 && ras.hgt[0] === 50, `cobertura ${(known * 100).toFixed(0)} %`);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -5,7 +5,7 @@ Mantenlo corto y verdadero: si cambias la estructura, actualiza esta página en 
 
 **Qué es:** dado un bbox sobre un mapa, descarga edificios/vías/agua/elevación (Overture + OSM + DEM +
 satélite), genera una ciudad 3D con three.js, la muestra (orbitar / conducir coche o avión) y la exporta a `.glb`.
-Stack: TanStack Start + React 19 + Vite 8 + three + zustand + onnxruntime-web. Idioma de comentarios: español.
+Stack: TanStack Start + React 19 + Vite 8 + three + zustand. Idioma de comentarios: español.
 
 ## Comandos (en este orden de uso)
 
@@ -27,7 +27,7 @@ componentes deben ser mecánicas (extraer sin cambiar lógica) y cubiertas por `
 ```
 src/
   routes/            __root.tsx (shell HTML, auth provider) · index.tsx → <StudioShell/>
-  store/studio.ts    ÚNICO store (zustand): bbox, estado, ciudad, capas, opciones IA/realista, pipeline "Generate"
+  store/studio.ts    ÚNICO store (zustand): bbox, estado, ciudad, capas, opciones realista, pipeline "Generate"
   components/
     studio-shell.tsx   layout: mapa ⇄ modelo + panel
     city-viewer.tsx    visor three.js (efecto grande, estado en refs a propósito) · usa viewer/scene-setup.ts
@@ -35,11 +35,7 @@ src/
     control-panel.tsx · map-picker.tsx (leaflet) · game-hud.tsx · vehicle-hud.tsx · ui/ (shadcn)
   lib/city/          TODO el dominio. Un directorio por responsabilidad (abajo)
   lib/debug-log.ts   dlog/timed/timedAsync + volcado de sesión (lo usa todo el pipeline)
-ml/                  entrenamiento Python → public/models/*.onnx (ver ml/README.md)
-  kit/                 base común: teselas con caché, trainer rápido (T4), export ONNX con paridad
-  roads/               RoadNet: labels (Overture→máscara 3 estados), build (dataset), model
-  veg/                 VegNet: labels (CHM+cobertura+edificios+vías), build (dataset), model (3 clases + altura)
-  notebooks/           roads.ipynb, vegetation.ipynb (Colab) generados por make_notebook.py; tests/ = datos sin torch
+public/models/      holder vacío para futuros modelos de IA (hoy la app no usa ninguno)
 scripts/             herramientas: verify, prune-imports + andamiaje de plataforma (abajo)
 ```
 
@@ -48,18 +44,17 @@ scripts/             herramientas: verify, prune-imports + andamiaje de platafor
 ```
 data/      descarga y parseo      fetch-city (server fn) · overpass+parse-osm · fetch-overture+parse-overture
                                   duckdb-client · tiles (por teselas) · satellite · prefetch · land-data · mapillary(.server)
-core/      sin dependencias       types · attachments (WeakMap: datos derivados NO serializables, p. ej. máscara de VegNet) · config (cfg: TODAS las constantes de ajuste) · geo · presets · simplify · height · filename
+core/      sin dependencias       types · facade-material · config (cfg: TODAS las constantes de ajuste) · geo · presets · simplify · height · filename
 terrain/   relieve                elevation (DEM→HeightGrid) · despike · flatten (aplana calles/manzanas) · terrain-material · terrain-geometry
 roads/     vías                   roads · road-spec · road-marks · road-surface · ribbons · bridges · tunnels
 buildings/ edificios              building-geometry (extrusión, techos, color) · roofs · roof-data · facade-materials · window-textures
 nature/    entorno                vegetation(+gl, +assets base64 de 500 KB, carga diferida) · water(+material) · sky
-ai/        modelos ONNX           ai-schema (clases) · building-net · facade-net · ort-session · ai-enrich · street-enrich/select/color
 scene/     ensamblado             build-scene (buildCityMeshes: orquesta todo) · scene-types · scene-checks (npm run check:scenes)
 game/      demo jugable           vehicle · minimap · game-pack (export para motores)
 export/    salidas                export-glb · city-dump (volcado .txt de depuración)
 ```
 
-Pipeline: `store.generate()` → `data/*` (CityData: edificios, vías, agua, extent) → enriquecimiento IA opcional (`ai/*`)
+Pipeline: `store.generate()` → `data/*` (CityData: edificios, vías, agua, extent) 
 → `CityViewer` → `scene/build-scene.buildCityMeshes` (terreno → aplanado → vías/puentes/túneles → edificios → agua → vegetación)
 → `CityMeshes` (`scene-types.ts`) → render / `export/export-glb`.
 
@@ -71,12 +66,9 @@ Pipeline: `store.generate()` → `data/*` (CityData: edificios, vías, agua, ext
 
 - **Ejes:** coordenadas locales en metros. Los features usan `z = -norte`; `HeightGrid.zs` usa `+norte`.
   Para altura en un feature: `terrain-geometry.heightAtFeature(grid, x, zFeat)` (hace el signo por ti).
-- **Sincronía TS ⇄ Python:** `ai/ai-schema.ts` ⇄ `ml/common.py` (clases); `ai/street-select.ts`+`street-color.ts` ⇄ `ml/street.py`;
-  `OVERTURE_RELEASE` en `data/parse-overture.ts` ⇄ `ml/build_dataset.py`. Overture RETIRA releases: el visor (`resolveRelease`) y `ml/kit/overture.py` (roads/veg) descubren el más reciente que exista; `build_dataset.py`/`build_facade_dataset.py` (scripts antiguos) siguen con la constante fija.
-- `ml/roads/labels.py` `road_width` ⇄ `roads/roads.ts` `roadWidth`; `ml/kit/config.py` OVERTURE_RELEASE ⇄ `parse-overture.ts`; `ml/roads/model.py` SIZE/M_PER_PX ⇄ `road-net.json` (el visor lee `input_size`/`m_per_px`/`threshold` del .json).
-- `ml/veg/labels.py` COVER/H_SCALE ⇄ `nature/vegetation.ts` COVER y `ai/veg-net.ts` (canales de salida: clases del .json + altura en m; altura en uint8 = m×4).
-- **`CityData` debe seguir siendo serializable** (lo devuelven server functions): nada de funciones dentro; usar `core/attachments.ts`.
-- **Modelos:** `public/models/*.onnx|json` (building-net, facade-net, road-net, veg-net). Si `INPUT_SIZE`/`WINDOW_M` cambian hay que reentrenar (el visor los lee del `.json`).
+- `OVERTURE_RELEASE` en `data/parse-overture.ts`: Overture RETIRA releases; el visor (`resolveRelease`) descubre el más reciente que exista.
+- **`CityData` debe seguir siendo serializable** (lo devuelven server functions): nada de funciones dentro.
+- **Modelos:** `public/models/` es solo un holder; no hay IA en el pipeline.
 - **Constantes de ajuste** van en `core/config.ts` (`cfg`), no dispersas. Nada de `localStorage` fuera de lo existente.
 - **Server functions** (`createServerFn`): `fetch-city`, `fetch-overture`, `mapillary`. Los archivos `*.server.ts` no pueden importarse desde cliente.
 - **Calidad de geometría:** tras tocar `terrain/`, `roads/` o `scene/`, corre `npm run check:scenes`; añade un escenario si arreglas un bug nuevo.
@@ -100,11 +92,6 @@ Viene de la plantilla del constructor de apps y **no tiene relación con la ciud
 3. Cambios de comportamiento visual: no verificables aquí → pedir al usuario que lo mire y decirlo explícitamente.
 4. Archivos > ~400 líneas son candidatos a dividir (hoy: `fetch-overture.ts` 708, `tunnels.ts` 562, `city-viewer.tsx` ~550).
 
-## Modelos nuevos de IA (estado)
+## IA
 
-- **Vías (RoadNet) y vegetación (VegNet):** hechos de punta a punta. Notebook Colab → `.onnx/.json` → `ai/*-net.ts` → consumo
-  (`roads/road-refine.ts`, `nature/vegetation.ts`), con reglas de seguridad probadas en `check:scenes`.
-  VegNet es multitarea (suelo/árbol/baja + altura de dosel m); etiquetas = Meta/WRI CHM v1 (predicción, no campo) + Overture; ver `ml/veg/labels.py`.
-  **El código de entrenamiento (`ml/kit/trainer.py`, `export.py`, `*/model.py`) y la lectura remota del CHM (`veg/build.ChmReader`) NO se han
-  podido ejecutar en el entorno de trabajo (sin torch/GPU/S3)**: la primera corrida en Colab puede destapar errores; arreglarlos ahí.
-- **Color/textura de edificios:** pendiente. Reutilizar `ml/kit` y el patrón de `ai/aerial.ts` + `veg-net.ts`.
+Eliminada. El mapa se genera solo con datos reales (Overture/OSM, elevación, satélite). `public/models/` queda como holder para modelos futuros.

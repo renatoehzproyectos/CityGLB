@@ -9,17 +9,8 @@ import type { BBox, CityData, CityStats, PlaceHit, StudioStatus } from "@/lib/ci
 import { searchPlaces, fetchCity } from "@/lib/city/data/fetch-city";
 import { getCityAssets } from "@/lib/city/data/prefetch";
 import { fetchCityTiled } from "@/lib/city/data/tiles";
-import { createTileAiEnricher } from "@/lib/city/ai/ai-enrich";
 import { fetchLandLayersFn } from "@/lib/city/data/fetch-overture";
 import { attachLandData } from "@/lib/city/data/land-data";
-import { createTileStreetEnricher, prefetchStreetList } from "@/lib/city/ai/street-enrich";
-import { loadFacadeNet } from "@/lib/city/ai/facade-net";
-import { loadBuildingNet } from "@/lib/city/ai/building-net";
-import { enrichRoadsWithAI } from "@/lib/city/ai/road-enrich";
-import { loadRoadNet } from "@/lib/city/ai/road-net";
-import { enrichVegetationWithAI } from "@/lib/city/ai/veg-enrich";
-import { loadVegNet } from "@/lib/city/ai/veg-net";
-import { toast } from "sonner";
 
 type Layers = {
   buildings: boolean;
@@ -42,18 +33,6 @@ type StudioState = {
   layers: Layers;
   /** Drape free Esri World Imagery on the terrain (no API key). */
   satellite: boolean;
-  /** Modelo propio (ONNX): altura, techo y material de edificios desde la imagen aérea. */
-  aiBuildings: boolean;
-  setAiBuildings: (on: boolean) => void;
-  /** Modelo propio (ONNX): corrige ancho y posición de las vías con la imagen aérea. */
-  aiRoads: boolean;
-  setAiRoads: (on: boolean) => void;
-  /** Modelo propio (ONNX): árboles (posición, radio, altura) y césped desde la imagen aérea. */
-  aiVegetation: boolean;
-  setAiVegetation: (on: boolean) => void;
-  /** Color real de fachadas desde fotos de calle (Mapillary). */
-  streetColors: boolean;
-  setStreetColors: (on: boolean) => void;
   /** Modo realista: satélite HD y cielo. */
   realistic: RealisticOptions;
   setRealistic: (partial: Partial<RealisticOptions>) => void;
@@ -103,14 +82,6 @@ export const useStudio = create<StudioState>((set, get) => ({
   stats: null,
   layers: { buildings: true, terrain: true, water: true, vegetation: true },
   satellite: true,
-  aiBuildings: true,
-  setAiBuildings: (on) => set({ aiBuildings: on }),
-  aiRoads: true,
-  setAiRoads: (on) => set({ aiRoads: on }),
-  aiVegetation: true,
-  setAiVegetation: (on) => set({ aiVegetation: on }),
-  streetColors: true,
-  setStreetColors: (on) => set({ streetColors: on }),
   realistic: REALISTIC_ON,
   setRealistic: (partial) => set((s) => ({ realistic: { ...s.realistic, ...partial } })),
   setRealisticMode: (on) =>
@@ -208,10 +179,6 @@ export const useStudio = create<StudioState>((set, get) => ({
         boxSizeM: st0.boxSizeM,
         layers: st0.layers,
         satellite: st0.satellite,
-        streetColors: st0.streetColors,
-        aiBuildings: st0.aiBuildings,
-        aiRoads: st0.aiRoads,
-        aiVegetation: st0.aiVegetation,
         realistic: st0.realistic,
       });
     }
@@ -243,19 +210,13 @@ export const useStudio = create<StudioState>((set, get) => ({
           flatTerrain: false,
         });
       }
-      // Todo lo que solo depende del bbox o de los modelos arranca YA, en paralelo con Overture:
-      // agua/árboles, lista de fotos de calle y descarga + inicialización de los modelos ONNX.
+      // Todo lo que solo depende del bbox arranca YA, en paralelo con Overture: agua/árboles.
       const landP = timedAsync<Awaited<ReturnType<typeof fetchLandLayersFn>>>("Capas de terreno (agua, árboles, calles)", () => fetchLandLayersFn({
         data: { minLon: box.minLon, minLat: box.minLat, maxLon: box.maxLon, maxLat: box.maxLat },
       })).catch((e) => {
         console.warn("[generate] agua/árboles no disponibles", e);
         return null;
       });
-      const streetListP = get().streetColors ? prefetchStreetList(box) : undefined;
-      if (get().streetColors) void loadFacadeNet();
-      if (get().aiBuildings) void loadBuildingNet();
-      if (get().aiRoads) void loadRoadNet();
-      if (get().aiVegetation) void loadVegNet();
 
       // Calienta los chunks pesados del visor (three, escena, export) mientras se espera a la red:
       // así no se descargan/parsean DESPUÉS de tener los datos (antes costaba ~1-2 s sin registrar).
@@ -265,32 +226,6 @@ export const useStudio = create<StudioState>((set, get) => ({
         import("@/lib/city/scene/build-scene"),
         import("@/lib/city/export/export-glb"),
       ]).catch(() => {});
-
-      // IA y fotos de calle en PIPELINE: cada tesela se analiza en cuanto llega del servidor, mientras
-      // las demás siguen en vuelo. Al final solo queda la «cola»: top-up de edificios no cubiertos.
-      const wantAI = get().aiBuildings;
-      const wantStreet = get().streetColors;
-      const aiP = wantAI
-        ? (async () => {
-            try {
-              const st = get();
-              const sat = await getCityAssets(box, {
-                satellite: true,
-                hdSatellite: st.satellite && st.realistic.hdSatellite,
-                flatTerrain: false,
-              }).sat;
-              if (!sat) {
-                toast.warning("IA propia: no se pudo descargar la imagen aérea. Se usan los datos estándar.");
-                return null;
-              }
-              return createTileAiEnricher(sat);
-            } catch (e) {
-              console.warn("[generate] IA de edificios no pudo arrancar", e);
-              return null;
-            }
-          })()
-        : null;
-      const streetE = wantStreet && streetListP ? createTileStreetEnricher(streetListP) : null;
 
       // Una sola petición: el servidor consulta edificios, calles y agua en paralelo.
       set({ progress: 8, progressLabel: "Loading buildings…" });
@@ -307,12 +242,6 @@ export const useStudio = create<StudioState>((set, get) => ({
             progressLabel: `Loading city tiles ${done}/${total}…`,
           }),
         6,
-        {
-          onTile: (part, { total }) => {
-            streetE?.addTile(part, total);
-            void aiP?.then((e) => e?.addTile(part, total));
-          },
-        },
       ));
       const overtureBuildings = data?.buildings?.length ?? 0;
       dlog.info(`Overture: ${overtureBuildings} edificios, extent ${JSON.stringify(data?.extent)}`);
@@ -340,115 +269,11 @@ export const useStudio = create<StudioState>((set, get) => ({
       if (!data || !data.extent) {
         throw new Error("No map data returned for this area.");
       }
-      // Agua/árboles (ya descargados en paralelo) + la COLA de la calle y la IA (lo que no se pudo
-      // hacer mientras llegaban las teselas). Son independientes entre sí.
-      const landDone = landP.then((land) => {
+      // Agua/árboles (ya descargados en paralelo).
+      set({ progress: 40, progressLabel: "Terreno, agua y vegetación…" });
+      await landP.then((land) => {
         if (land) attachLandData(data, land);
       });
-      set({ progress: 40, progressLabel: "Fotos de calle y IA de edificios…" });
-
-      const streetTask = async () => {
-        if (!streetE) return;
-        try {
-          const res = await timedAsync("Fotos de calle: cola final (tras la última tesela)", () => streetE.finish(data));
-          dlog.info(`Fotos de calle: ${JSON.stringify(res)}`);
-          if (res.notConfigured) {
-            toast.warning("Fotos de calle no configuradas: define MAPILLARY_TOKEN en el servidor. Se usan los colores estándar.");
-          } else if (res.warning && res.applied === 0) {
-            toast.warning(`Fotos de calle: ${res.warning}`);
-          }
-        } catch (e) {
-          console.warn("[generate] fotos de calle fallaron", e);
-        } finally {
-          set({ progress: 43 });
-        }
-      };
-
-      const aiTask = async () => {
-        if (!aiP) return;
-        try {
-          const enricher = await aiP;
-          if (!enricher) return;
-          const res = await timedAsync("IA de edificios: cola final (tras la última tesela)", () => enricher.finish(data));
-          dlog.info(`IA de edificios: ${JSON.stringify(res)}`);
-          if (res.noModel) {
-            toast.warning("IA propia: no hay modelo en /models (building-net.onnx). Entrénalo con ml/ y cópialo. Se usan los datos estándar.");
-          } else if (res.warning) {
-            toast.warning(`IA propia: ${res.warning}`);
-          }
-        } catch (e) {
-          console.warn("[generate] IA de edificios falló", e);
-          toast.warning("IA propia falló; se usan los datos estándar.");
-        } finally {
-          set({ progress: 45 });
-        }
-      };
-
-
-      // IA de vías: necesita TODAS las vías (llegan con las capas de terreno) y la imagen aérea.
-      const roadAiTask = async () => {
-        if (!get().aiRoads || !data.roads?.length) return;
-        try {
-          const st = get();
-          const sat = await getCityAssets(box, {
-            satellite: true,
-            hdSatellite: st.satellite && st.realistic.hdSatellite,
-            flatTerrain: false,
-          }).sat;
-          if (!sat) {
-            toast.warning("IA de vías: no se pudo descargar la imagen aérea. Se usan los datos de Overture.");
-            return;
-          }
-          const res = await timedAsync("IA de vías: ancho y posición", () =>
-            enrichRoadsWithAI(data, sat, {
-              onProgress: (done, total) => set({ progressLabel: `IA de vías ${done}/${total}…` }),
-            }),
-          );
-          dlog.info(`IA de vías: ${JSON.stringify(res)}`);
-          if (res.noModel) {
-            toast.warning("IA de vías: no hay modelo en /models (road-net.onnx). Entrénalo con ml/notebooks/roads.ipynb y cópialo. Se usan los datos de Overture.");
-          } else if (res.warning) {
-            toast.warning(`IA de vías: ${res.warning}`);
-          }
-        } catch (e) {
-          console.warn("[generate] IA de vías falló", e);
-          toast.warning("IA de vías falló; se usan los datos de Overture.");
-        }
-      };
-
-
-      // IA de vegetación: solo necesita el extent y la imagen aérea. La consume la escena al colocar árboles y césped.
-      const vegAiTask = async () => {
-        if (!get().aiVegetation) return;
-        try {
-          const st = get();
-          const sat = await getCityAssets(box, {
-            satellite: true,
-            hdSatellite: st.satellite && st.realistic.hdSatellite,
-            flatTerrain: false,
-          }).sat;
-          if (!sat) {
-            toast.warning("IA de vegetación: no se pudo descargar la imagen aérea. Se usa el detector por color.");
-            return;
-          }
-          const res = await timedAsync("IA de vegetación: copas, altura y césped", () =>
-            enrichVegetationWithAI(data, sat, {
-              onProgress: (done, total) => set({ progressLabel: `IA de vegetación ${done}/${total}…` }),
-            }),
-          );
-          dlog.info(`IA de vegetación: ${JSON.stringify(res)}`);
-          if (res.noModel) {
-            toast.warning("IA de vegetación: no hay modelo en /models (veg-net.onnx). Entrénalo con ml/notebooks/vegetation.ipynb y cópialo. Se usa el detector por color.");
-          } else if (res.warning) {
-            toast.warning(`IA de vegetación: ${res.warning}`);
-          }
-        } catch (e) {
-          console.warn("[generate] IA de vegetación falló", e);
-          toast.warning("IA de vegetación falló; se usa el detector por color.");
-        }
-      };
-
-      await timedAsync("Cola final: terreno + calle + IA (en paralelo)", () => Promise.all([landDone.then(roadAiTask), vegAiTask(), streetTask(), aiTask()]));
       dlog.info(
         `Datos listos: ${data.buildings.length} edificios, ${data.roads?.length ?? 0} vías ` +
           `(${data.roads?.filter((r) => r.bridge).length ?? 0} puente, ${data.roads?.filter((r) => r.tunnel).length ?? 0} túnel), ` +
