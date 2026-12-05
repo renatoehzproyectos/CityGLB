@@ -30,6 +30,8 @@ export type CityMeshes = {
   surfacesAt?: (x: number, z: number) => number[];
   /** Consulta de túnel cubierto (colisión con paredes y cámara). */
   tunnelAt?: (x: number, z: number, y: number) => TunnelHit | null;
+  /** Farolas, postes con cables y coches estacionados. */
+  props?: THREE.Object3D;
   /** Calzadas niveladas (cintas planas). */
   roads?: THREE.Object3D;
   /** Altura de la calzada nivelada (cinta) en (x,z), o null. */

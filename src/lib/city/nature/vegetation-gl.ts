@@ -13,6 +13,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { GrassPatch, Tree } from "./vegetation";
+import { getRegion } from "../core/region";
 
 type Part = { kind: string; geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial };
 type TreeSet = { parts: Part[]; width: number }[]; // altura normalizada = 1
@@ -178,6 +179,7 @@ function addTreeTier(
   wind: { value: number },
   tag: string,
   castShadow: boolean,
+  leafOff = false,
 ): number {
   const per: { m: THREE.Matrix4; c: THREE.Color }[][] = set.map(() => []);
   const dummy = new THREE.Object3D();
@@ -206,6 +208,7 @@ function addTreeTier(
     const inst = per[vi];
     if (!inst.length) return;
     for (const part of variant.parts) {
+      if (leafOff && part.kind === "Leaf") continue; // invierno: solo tronco y ramas
       const foliage = part.kind === "Leaf";
       const mat = cloneMat(part.material, part.kind === "Branch" ? { color: new THREE.Color(0.55, 0.4, 0.28) } : {});
       if (part.kind !== "Bark") addWind(mat, wind, part.kind === "Leaf" ? 0.035 : 0.02, `tree-${part.kind}`);
@@ -260,7 +263,8 @@ export async function buildVegetation(
     const sorted = trees
       .slice()
       .sort((a, b) => (a.x - center.x) ** 2 + (a.z - center.z) ** 2 - ((b.x - center.x) ** 2 + (b.z - center.z) ** 2));
-    const cap0 = assets.lod0 ? (mobile ? 500 : 2500) : 0;
+    const leafOff = getRegion().leafOff && !!assets.lod0; // árboles caducifolios sin hojas: solo el modelo completo trae ramas
+    const cap0 = assets.lod0 ? (leafOff ? (mobile ? 3000 : 9000) : mobile ? 500 : 2500) : 0;
     const t0 = sorted.slice(0, cap0);
     let lightList = sorted.slice(cap0);
     const capLight = mobile ? 9000 : 14000;
@@ -271,11 +275,11 @@ export async function buildVegetation(
     const lightSet = assets.lod1 ?? assets.lod0; // si falta el ligero, el completo hace de ligero
 
     if (assets.lod0 && t0.length) {
-      res.vertices += addTreeTier(group, assets.lod0, t0, groundAt, wind, "hi", true);
+      res.vertices += addTreeTier(group, assets.lod0, t0, groundAt, wind, "hi", true, leafOff);
       res.treeModels += t0.length;
     }
     if (lightSet && lightList.length) {
-      res.vertices += addTreeTier(group, lightSet, lightList, groundAt, wind, "lo", true);
+      res.vertices += addTreeTier(group, lightSet, lightList, groundAt, wind, "lo", true, leafOff);
       res.treeModels += lightList.length;
     }
     if (!assets.lod0 && !assets.lod1) console.error("[vegetation] sin modelos de árbol: no se dibujan árboles");

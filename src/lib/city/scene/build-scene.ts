@@ -22,6 +22,9 @@ import { buildTunnels, openCutRoads, planTunnels, type TunnelPlan, type TunnelHi
 import { buildVegetation } from "../nature/vegetation-gl";
 import type { SeaMaterial } from "../nature/water-material";
 import { createRoofSampler } from "../buildings/roofs";
+import { createStyleMaterial, parseStyleKey } from "../buildings/facade-styles";
+import { getRegion, setActiveRegion } from "../core/region";
+import { buildStreetProps } from "../props/street-props";
 
 export type { CityMeshes, SceneDebug, BuildSceneOptions, RealisticOptions } from "./scene-types";
 
@@ -33,6 +36,9 @@ export async function buildCityMeshes(
   const clip = clipRoads(dataIn.roads, dataIn.extent);
   const data: CityData = clip.clipped || clip.dropped ? { ...dataIn, roads: clip.roads } : dataIn;
   if (clip.clipped || clip.dropped) dlog.info(`Vías recortadas al área: ${clip.clipped} recortadas, ${clip.dropped} descartadas (totalmente fuera)`);
+  // Convenciones regionales (marcas viales, fachadas, postes, estación de los árboles) antes de generar nada.
+  const region = setActiveRegion(data.origin.lat, data.origin.lon);
+  dlog.info(`Región: ${region.id} · eje ${region.centerColor[0] > 0.9 && region.centerColor[2] > 0.5 ? "blanco" : "amarillo"} · árboles ${region.leafOff ? "sin hojas" : "con hojas"}`);
   const group = new THREE.Group();
   group.name = "CityGLB";
 
@@ -179,7 +185,8 @@ export async function buildCityMeshes(
   const roofSampler = satCanvas ? createRoofSampler(satCanvas, data.extent) : null;
   const { walls: bGeo, roofs: roofGeo } = buildingsGeometry(buildingsForMesh, grid, roofSampler);
   for (const [kind, geo] of bGeo) {
-    const mat = kind === "default" ? buildingMat : createFacadeMaterial(kind as FacadeMaterial);
+    const sk = parseStyleKey(kind);
+    const mat = kind === "default" ? buildingMat : sk ? createStyleMaterial(sk.id, sk.variant) : createFacadeMaterial(kind as FacadeMaterial);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = kind === "default" ? "buildings" : `buildings-${kind}`;
     mesh.castShadow = true;
@@ -286,6 +293,25 @@ export async function buildCityMeshes(
       console.warn("Tunnels failed", e);
     }
   }
+  // Mobiliario de calle: farolas, postes con cables, coches estacionados (según la región).
+  let propsObj: THREE.Object3D | undefined;
+  if (roadProfiles.length) {
+    try {
+      onProgress?.(0.935, "Placing street props…");
+      const sp = timed("buildStreetProps", () => buildStreetProps(roadProfiles, data.buildings, data.extent, getRegion()));
+      if (sp) {
+        propsObj = sp.group;
+        group.add(sp.group);
+        sp.group.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (m.isMesh) vertices += m.geometry.getAttribute("position").count;
+        });
+        dlog.info(`Mobiliario: ${sp.stats.lamps} farolas, ${sp.stats.poles} postes, ${sp.stats.cars} coches`);
+      }
+    } catch (e) {
+      console.warn("Street props failed", e);
+    }
+  }
   let treesObj: THREE.Object3D | undefined;
   let grassObj: THREE.Object3D | undefined;
   let treeCount = 0;
@@ -341,6 +367,7 @@ export async function buildCityMeshes(
     tunnelAt: tunnelQuery,
     ribbonAt: ribbonAtFn,
     roads: ribbonsObj,
+    props: propsObj,
     surfacesAt: (x, z) => {
       const out: number[] = [];
       const d = deckAt?.(x, z);

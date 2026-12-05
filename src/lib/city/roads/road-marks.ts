@@ -2,6 +2,7 @@
  * Marcas viales como geometría: líneas continuas/discontinuas/dobles a lo largo de la polilínea, siguiendo curvas.
  * Funciona sobre cualquier recorrido con alturas (calzadas niveladas, tableros de puente, suelo de túnel).
  */
+import { getRegion } from "../core/region";
 import type { RoadSpec, RGB } from "./road-spec";
 
 export type V3 = [number, number, number];
@@ -114,9 +115,11 @@ export function paintRoad(P: [number, number][], y: (i: number) => number, spec:
     }
   }
   if (!spec.oneway) {
-    if (spec.center === "double") { ln(-0.13, 0.1, null, YELLOW); ln(0.13, 0.1, null, YELLOW); }
-    else if (spec.center === "solid") ln(0, 0.12, null, YELLOW);
-    else if (spec.center === "dashed") ln(0, 0.12, [3, 6], YELLOW);
+    const region = getRegion();
+    const cc = region.centerColor;
+    if (spec.center === "double" && !region.singleCenter) { ln(-0.13, 0.1, null, cc); ln(0.13, 0.1, null, cc); }
+    else if (spec.center === "double" || spec.center === "solid") ln(0, 0.12, null, cc);
+    else if (spec.center === "dashed") ln(0, 0.12, region.singleCenter ? [3, 10] : [3, 6], cc);
   }
 }
 

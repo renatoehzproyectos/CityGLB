@@ -9,6 +9,9 @@ import { MATERIAL_TINT } from "./facade-materials";
 import { computeOBB, fanRoof, isConvex, ridgeRoof, type OBB, type RoofSampler } from "./roofs";
 import type { RGB, RoofShape } from "./roof-data";
 import { heightAtFeature } from "../terrain/terrain-geometry";
+import { getRegion } from "../core/region";
+import { STYLES, facadeMeasures, fitWallUV, pickFacadeStyle, styleKey } from "./facade-styles";
+import { chimneyGeometry, mansardRoof, parapetGeometry } from "./roof-details";
 
 export function closedRing(ring: [number, number][]): [number, number][] {
   if (ring.length < 3) return ring;
@@ -352,9 +355,20 @@ export function buildingsGeometry(
 
     const baseY = grid ? footprintMinHeight(grid, b.ring) : 0;
     geo.translate(0, baseY, 0);
-    paintGeometry(geo, buildingColor(b));
-    if (b.faces?.length) paintFaces(geo, b.faces);
-    if (b.floorH || b.winSpacing) scaleWallUV(geo, b);
+    const region = getRegion();
+    // Estilo de fachada con ventanas a escala real (solo si el edificio no trae material propio de Street View / IA).
+    const fs = cfg.ENABLE_WINDOWS ? pickFacadeStyle(b) : null;
+    const fst = fs ? STYLES[fs.id] : null;
+    if (fst) {
+      const j = 0.95 + buildingHash(b) * 0.07;
+      paintGeometry(geo, fst.tinted ? buildingColor(b) : [j, j, j]);
+      const m = facadeMeasures(b, fst);
+      fitWallUV(geo, baseY, b.height, fst, m.floorH, m.bayW);
+    } else {
+      paintGeometry(geo, buildingColor(b));
+      if (b.faces?.length) paintFaces(geo, b.faces);
+      if (b.floorH || b.winSpacing) scaleWallUV(geo, b);
+    }
     // AO barato: base de los muros más oscura (contacto con la calle) → volumen y profundidad.
     {
       const pos = geo.getAttribute("position");
@@ -372,7 +386,15 @@ export function buildingsGeometry(
     const sat = ob && sampler ? sampleRoofColor(ob, sampler) : null;
     const roofCol = resolveRoofColor(b, sat);
     let rGeo: THREE.BufferGeometry | null = null;
-    if (cfg.ENABLE_ROOFS && ob) {
+    let keepRoofColor = false;
+    const wantMansard = region.mansard && fs?.id === "haussmann" && !b.roof?.shape && b.height >= 11 && b.height <= 34 && !b.holes.length;
+    if (cfg.ENABLE_ROOFS && wantMansard) {
+      const j = 0.92 + ((buildingHash(b) * 5.3) % 1) * 0.14;
+      const rise = 2.8 + ((buildingHash(b) * 3.1) % 1) * 0.6;
+      rGeo = mansardRoof(b.ring, rise, 1.7, [0.34 * j, 0.36 * j, 0.4 * j]);
+      keepRoofColor = !!rGeo;
+    }
+    if (cfg.ENABLE_ROOFS && ob && !rGeo) {
       const plan = planRoof(b, ob, sat);
       if (plan.shape === "gabled" || plan.shape === "hipped") rGeo = ridgeRoof(plan.shape, ob, plan.rise, 0.5);
       else if (plan.shape === "pyramidal") rGeo = fanRoof(b.ring, plan.rise, false, 0.5);
@@ -399,7 +421,7 @@ export function buildingsGeometry(
       }
     }
     {
-      const k = b.material ?? "default";
+      const k = fs ? styleKey(fs.id, fs.variant) : b.material ?? "default";
       const list = wallGeos.get(k);
       if (list) list.push(geo);
       else wallGeos.set(k, [geo]);
@@ -408,9 +430,25 @@ export function buildingsGeometry(
     if (rGeo) {
       rGeo.translate(0, baseY + b.height, 0);
       const j = 0.94 + ((buildingHash(b) * 7.7) % 1) * 0.12; // variación tejado a tejado
-      paintGeometry(rGeo, [roofCol[0] * j, roofCol[1] * j, roofCol[2] * j]);
+      if (!keepRoofColor) paintGeometry(rGeo, [roofCol[0] * j, roofCol[1] * j, roofCol[2] * j]);
       roofGeos.push(rGeo);
+      if (keepRoofColor && ob) {
+        // chimeneas de ladrillo sobre la mansarda
+        const n = ob.a > 8 ? 2 : 1;
+        for (let k = 0; k < n; k++) {
+          const f = n === 1 ? 0.2 : k ? 0.45 : -0.45;
+          const cx = ob.cx + ob.ux * ob.a * f, cz = ob.cz + ob.uz * ob.a * f;
+          roofGeos.push(chimneyGeometry(cx, baseY + b.height + 2.6, cz, 1.3 + (((buildingHash(b) * 9) + k) % 1) * 0.5, [0.62, 0.5, 0.42]));
+        }
+      }
     } else {
+      // Parapeto corrido en azoteas planas (cornisa de piedra / pretil de hormigón).
+      if (region.parapet && b.height >= 6 && !b.holes.length) {
+        const base = fs?.id === "brickblock" ? [0.88, 0.85, 0.78] as [number, number, number] : buildingColor(b);
+        const pc: [number, number, number] = [Math.min(1, base[0] * 1.06), Math.min(1, base[1] * 1.06), Math.min(1, base[2] * 1.06)];
+        const par = parapetGeometry(b.ring, region.id === "europe" ? 0.55 : 0.8, pc, region.id === "europe" ? 0.3 : 0.22);
+        if (par) { par.translate(0, baseY + b.height, 0); roofGeos.push(par); }
+      }
       // Azotea plana: pequeños equipos en el techo.
       const clutter = roofClutterGeometry(b);
       if (clutter) {

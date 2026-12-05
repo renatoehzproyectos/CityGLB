@@ -15,6 +15,7 @@ import type { RoadProfile } from "../terrain/flatten";
 import type { RoadFeature } from "../core/types";
 import { buildRibbons, type RibbonResult } from "./ribbons";
 import { frames, miterScale, paintRoad, zebra, type QuadSink, type V3 } from "./road-marks";
+import { getRegion } from "../core/region";
 import { CURB_H, asOneway, isCarriageway, pathStyle, rankBias, roadSpec, type RGB, type RoadSpec } from "./road-spec";
 
 type Extent = { minX: number; maxX: number; minZ: number; maxZ: number };
@@ -332,7 +333,7 @@ export function buildRoadSurfaces(
           if (inJunction(mx0, mz0, spec.sidewalk + 0.8) || inJunction(mx1, mz1, spec.sidewalk + 0.8)) continue;
           if (nearMappedWalk(mx0, mz0, 1.6) || nearMappedWalk(mx1, mz1, 1.6)) continue;
           const o0 = half, o1 = half + spec.sidewalk;
-          const sc = shade([0.78, 0.77, 0.74], 0.94 + hash01(pi * 9 + i) * 0.1);
+          const sc = shade(getRegion().walk, 0.94 + hash01(pi * 9 + i) * 0.1);
           const a0 = edge(i, o0, top(i)), a1 = edge(i, o1, top(i)), b1 = edge(i + 1, o1, top(i + 1)), b0 = edge(i + 1, o0, top(i + 1));
           if (sd > 0) walk.quad(a0, a1, b1, b0, sc); else walk.quad(a1, a0, b0, b1, sc);
           // cara del bordillo (mira hacia la calzada)

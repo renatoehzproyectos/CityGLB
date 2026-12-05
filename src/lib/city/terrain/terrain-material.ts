@@ -20,6 +20,7 @@ export function applySlopeBlend(mat: THREE.MeshStandardMaterial): void {
         `#include <common>
 varying vec3 vSbN;
 varying vec3 vSbP;
+float sbSteep = 0.0;
 float sbH(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
 float sbN(vec3 p){
   vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
@@ -31,22 +32,43 @@ float sbN(vec3 p){
         "#include <map_fragment>",
         `#include <map_fragment>
 {
-  float up = normalize(vSbN).y;
-  float steep = smoothstep(0.86, 0.58, up);          // empieza hacia ~30°, completo hacia ~55°
+  vec3 wn = normalize(vSbN);
+  float up = wn.y;
+  // Detalle de grano en espacio-mundo: la foto satelital se ve borrosa de cerca, esto devuelve textura.
+  float dn = 0.6 * sbN(vSbP * 5.0) + 0.4 * sbN(vSbP * 17.0);
+  diffuseColor.rgb *= 0.9 + 0.2 * dn;
+  float steep = smoothstep(0.90, 0.62, up);          // empieza hacia ~25°, completo hacia ~52°
+  sbSteep = steep;
   if (steep > 0.001) {
-    float n = 0.55 * sbN(vSbP * 0.35) + 0.30 * sbN(vSbP * 1.1) + 0.15 * sbN(vSbP * 3.3);
+    // Mezcla triplanar: ruido muestreado en los tres ejes para que no se estire en ninguna cara.
+    vec3 w3 = pow(abs(wn), vec3(4.0)); w3 /= (w3.x + w3.y + w3.z);
+    float nx = 0.55 * sbN(vSbP.zyz * vec3(0.35, 0.35, 0.35)) + 0.30 * sbN(vSbP.zyz * 1.1) + 0.15 * sbN(vSbP.zyz * 3.3);
+    float ny = 0.55 * sbN(vSbP.xzx * 0.35) + 0.30 * sbN(vSbP.xzx * 1.1) + 0.15 * sbN(vSbP.xzx * 3.3);
+    float nz = 0.55 * sbN(vSbP.xyx * 0.35) + 0.30 * sbN(vSbP.xyx * 1.1) + 0.15 * sbN(vSbP.xyx * 3.3);
+    float n = nx * w3.x + ny * w3.y + nz * w3.z;
     float strata = 0.5 + 0.5 * sin(vSbP.y * 2.1 + n * 4.0);              // vetas horizontales sutiles
     float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-    vec3 soil = vec3(0.43, 0.36, 0.28), rock = vec3(0.50, 0.46, 0.41);
+    vec3 soil = vec3(0.45, 0.37, 0.28), rock = vec3(0.52, 0.47, 0.41);
     vec3 base = mix(soil, rock, smoothstep(0.35, 0.8, steep) * (0.6 + 0.4 * n));
+    // Caras casi verticales (muros de contención / cortes de ladera): hormigón con juntas de encofrado.
+    float wall = smoothstep(0.45, 0.12, up);
+    float form = smoothstep(0.02, 0.0, abs(fract(vSbP.y * 0.62) - 0.5) - 0.485);
+    vec3 conc = vec3(0.60, 0.58, 0.54) * (0.85 + 0.3 * n) * (1.0 - 0.18 * form);
+    base = mix(base, conc, wall * 0.75);
     base *= 0.62 + 0.55 * n + 0.12 * strata;
-    base *= 0.55 + 0.9 * lum;                                             // conserva la luminosidad de la foto
-    base = mix(base, base * diffuseColor.rgb * 1.8, 0.25);               // y algo de su tono
-    diffuseColor.rgb = mix(diffuseColor.rgb, base, steep * 0.9);
+    base *= 0.6 + 0.8 * lum;                                              // conserva la luminosidad de la foto
+    base = mix(base, base * diffuseColor.rgb * 1.8, 0.2);                // y algo de su tono
+    diffuseColor.rgb = mix(diffuseColor.rgb, base, steep * 0.97);
   }
 }`,
+      )
+      .replace(
+        "#include <emissivemap_fragment>",
+        `#include <emissivemap_fragment>
+// El mapa emisivo es la foto satelital sin mezclar: en pendientes se estira en "cascadas", se apaga.
+totalEmissiveRadiance *= (1.0 - sbSteep * 0.97);`,
       );
   };
-  mat.customProgramCacheKey = () => "slope-blend-v1";
+  mat.customProgramCacheKey = () => "slope-blend-v2";
   mat.needsUpdate = true;
 }

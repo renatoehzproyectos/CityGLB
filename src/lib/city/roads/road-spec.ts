@@ -1,8 +1,11 @@
 /**
  * Especificación de cada tipo de calle: superficie, carriles, banquinas, aceras, bordillo y pintura.
  * Todo se deduce de la clase/subclase/superficie de Overture y del ancho (el dato real si existe).
- * Convenciones de pintura: eje amarillo, bordes y divisiones de carril blancos (criterio de Latinoamérica/EE. UU.).
+ * Convenciones de pintura según la región (core/region.ts): eje amarillo en América, blanco en Europa; en calles
+ * residenciales angostas solo hay eje donde la región lo acostumbra. Bordes y divisiones de carril blancos.
  */
+
+import { getRegion } from "../core/region";
 
 export type SurfaceKind = "asphalt" | "concrete" | "paving" | "gravel" | "dirt";
 export type CenterLine = "none" | "dashed" | "solid" | "double";
@@ -75,7 +78,10 @@ export function isCarriageway(cls: string): boolean {
 export function roadSpec(cls: string, sub: string | undefined, surfaceTag: string | undefined, width: number): RoadSpec {
   const surface = surfaceFrom(surfaceTag, cls);
   const rank = roadRank(cls);
-  const base = { surface, rank, color: SURF[surface], curb: 0, sidewalk: 0, oneway: false, shoulder: 0, center: "none" as CenterLine, edgeLines: false, laneLines: false, marked: false };
+  const region = getRegion();
+  const tone = surface === "asphalt" ? region.asphaltTone : 1;
+  const surfColor: RGB = [Math.min(1, SURF[surface][0] * tone), Math.min(1, SURF[surface][1] * tone), Math.min(1, SURF[surface][2] * tone)];
+  const base = { surface, rank, color: surfColor, curb: 0, sidewalk: 0, oneway: false, shoulder: 0, center: "none" as CenterLine, edgeLines: false, laneLines: false, marked: false };
   const linkish = sub === "link";
 
   if (linkish && rank >= 2) {
@@ -109,9 +115,9 @@ export function roadSpec(cls: string, sub: string | undefined, surfaceTag: strin
     const s = cls === "living_street" ? 1.8 : 1.5;
     return {
       ...base, lanes: 2, laneW: width / 2, shoulder: 0,
-      center: width >= 6.8 && surface === "asphalt" ? "dashed" : "none",
+      center: region.residentialCenter && width >= region.residentialCenterMinWidth && surface === "asphalt" ? "dashed" : "none",
       sidewalk: cls === "unclassified" || !paved ? 0 : s, curb: cls === "unclassified" || !paved ? 0 : CURB_H,
-      marked: surface === "asphalt" && width >= 6.8,
+      marked: surface === "asphalt" && region.residentialCenter && width >= region.residentialCenterMinWidth,
     };
   }
   if (cls === "service" || cls === "alley" || cls === "driveway" || cls === "parking_aisle") {
