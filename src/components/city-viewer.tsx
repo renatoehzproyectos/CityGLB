@@ -473,6 +473,7 @@ export function CityViewer({
           "modo realista": st.realistic,
           "IA de edificios": st.aiBuildings,
           "IA de vías": st.aiRoads,
+          "IA de vegetación": st.aiVegetation,
           "colores de calle": st.streetColors,
           "tamaño de caja (m)": st.boxSizeM,
         });

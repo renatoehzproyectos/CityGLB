@@ -34,6 +34,8 @@ export function ControlPanel({ exportFn, dumpFn }: Props) {
   const aiBuildings = useStudio((s) => s.aiBuildings);
   const aiRoads = useStudio((s) => s.aiRoads);
   const setAiRoads = useStudio((s) => s.setAiRoads);
+  const aiVegetation = useStudio((s) => s.aiVegetation);
+  const setAiVegetation = useStudio((s) => s.setAiVegetation);
   const setAiBuildings = useStudio((s) => s.setAiBuildings);
   const realistic = useStudio((s) => s.realistic);
   const setRealistic = useStudio((s) => s.setRealistic);
@@ -343,6 +345,15 @@ export function ControlPanel({ exportFn, dumpFn }: Props) {
                 <p className="text-[10px] leading-snug text-subtle">
                   Segmenta la calzada en la imagen aérea y corrige el ancho y la posición de cada vía respecto de
                   Overture (nunca pisa un ancho real). Requiere public/models/road-net.onnx · regenera la escena.
+                </p>
+                <RowSwitch
+                  label="IA propia de vegetación (árboles, altura, césped)"
+                  checked={aiVegetation}
+                  onCheckedChange={setAiVegetation}
+                />
+                <p className="text-[10px] leading-snug text-subtle">
+                  Segmenta árbol / césped en la imagen aérea y estima la altura de cada árbol; donde no analiza,
+                  se usa el detector por color. Requiere public/models/veg-net.onnx · regenera la escena.
                 </p>
                 <div className="mt-2 flex flex-col gap-2 border-t border-border pt-3">
                   <RowSwitch

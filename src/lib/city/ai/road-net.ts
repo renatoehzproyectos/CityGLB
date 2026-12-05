@@ -6,44 +6,23 @@
  * (los bordes, sin contexto, son menos fiables): así el coste crece con la red viaria, no con el área.
  * La máscara resultante es dispersa (solo celdas analizadas); fuera de ellas `sample()` devuelve NaN.
  */
-import { createOrtModel, runOrtModel, type OrtModel } from "./ort-session";
+import { runOrtModel, type OrtModel } from "./ort-session";
+import { BATCH, MARGIN_PX, loadAerialModel, makeWindowReader, type AerialMeta } from "./aerial";
 import { isRefinable, type RoadMask } from "../roads/road-refine";
 import { roadRank } from "../roads/road-spec";
 import type { CityData } from "../core/types";
 
 export const ROAD_MODEL_URL = "/models/road-net.onnx";
 const META_URL = "/models/road-net.json";
-const MARGIN_PX = 32;
-const BATCH = 4;
 const REACH_M = 12; // las mediciones se alejan hasta ~ancho/2 + 6 m de la vía
 
-type Meta = { version: number; task: string; input_size: number; m_per_px: number; threshold: number };
+type Meta = AerialMeta & { threshold: number };
 type Loaded = { model: OrtModel; meta: Meta };
 let loading: Promise<Loaded | null> | null = null;
 
 /** null si el modelo no está desplegado (o es incompatible). Se carga una sola vez. */
 export function loadRoadNet(): Promise<Loaded | null> {
-  loading ??= (async () => {
-    try {
-      const res = await fetch(META_URL, { cache: "no-cache" });
-      if (!res.ok) return null;
-      let meta: Meta;
-      try {
-        meta = (await res.json()) as Meta; // un 404 con fallback SPA devuelve HTML → falla aquí
-      } catch {
-        return null;
-      }
-      if (meta.task !== "road-segmentation" || !(meta.input_size > 2 * MARGIN_PX) || !(meta.m_per_px > 0)) {
-        console.warn("[road-net] metadatos incompatibles; reentrena o actualiza el visor.");
-        return null;
-      }
-      const ort = await import("onnxruntime-web");
-      return { model: await createOrtModel(ort, ROAD_MODEL_URL, "road-net"), meta };
-    } catch (e) {
-      console.warn("[road-net] no se pudo cargar el modelo", e);
-      return null;
-    }
-  })();
+  loading ??= loadAerialModel<Meta>("road-net", ROAD_MODEL_URL, META_URL, "road-segmentation");
   return loading;
 }
 
@@ -60,8 +39,8 @@ export async function predictRoadMask(
   const S = meta.input_size, mpp = meta.m_per_px;
   const core = S - 2 * MARGIN_PX;
   const cellM = core * mpp;
-  const { minX, maxX, minZ, maxZ } = data.extent;
-  const sx = sat.width / (maxX - minX), sy = sat.height / (maxZ - minZ); // px de imagen por metro
+  const { minX, minZ } = data.extent;
+  const reader = makeWindowReader(sat, data.extent, S, mpp);
 
   // 1 · celdas que tocan vías (con peso por jerarquía y longitud) y sus vecinas si la vía está cerca del borde
   const weight = new Map<string, { ci: number; cj: number; w: number }>();
@@ -97,25 +76,11 @@ export async function predictRoadMask(
   // 2 · inferencia por lotes
   const tiles = new Map<string, Uint8Array>();
   const plane = S * S;
-  const cv = document.createElement("canvas");
-  cv.width = cv.height = S;
-  const ctx = cv.getContext("2d", { willReadFrequently: true })!;
   for (let i = 0; i < cells.length; i += BATCH) {
     const group = cells.slice(i, i + BATCH);
     const raw = new Float32Array(group.length * 3 * plane);
     group.forEach((c, n) => {
-      const x0 = minX + c.ci * cellM - MARGIN_PX * mpp;
-      const z0 = minZ + c.cj * cellM - MARGIN_PX * mpp;
-      ctx.fillStyle = "#000";
-      ctx.fillRect(0, 0, S, S);
-      ctx.drawImage(sat, (x0 - minX) * sx, (z0 - minZ) * sy, S * mpp * sx, S * mpp * sy, 0, 0, S, S);
-      const rgba = ctx.getImageData(0, 0, S, S).data;
-      const base = n * 3 * plane;
-      for (let p = 0; p < plane; p++) {
-        raw[base + p] = rgba[p * 4] / 255;
-        raw[base + plane + p] = rgba[p * 4 + 1] / 255;
-        raw[base + 2 * plane + p] = rgba[p * 4 + 2] / 255;
-      }
+      reader.read(minX + c.ci * cellM - MARGIN_PX * mpp, minZ + c.cj * cellM - MARGIN_PX * mpp, raw, n * 3 * plane);
     });
     const out = await runOrtModel(model, () => ({ input: new model.ort.Tensor("float32", raw, [group.length, 3, S, S]) }), "road-net");
     const prob = out.prob.data as Float32Array;

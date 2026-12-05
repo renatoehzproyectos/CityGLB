@@ -53,6 +53,9 @@ export type RoadFeature = {
   ai?: boolean;
 };
 
+/** Salida de VegNet en una posición (m locales): [prob. árbol, prob. vegetación baja, altura de dosel en m]; null = no analizado. */
+export type VegMask = { sample(x: number, z: number): [number, number, number] | null };
+
 export type CityData = {
   origin: { lon: number; lat: number };
   bbox: BBox;

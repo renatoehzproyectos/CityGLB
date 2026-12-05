@@ -38,7 +38,8 @@ src/
 ml/                  entrenamiento Python → public/models/*.onnx (ver ml/README.md)
   kit/                 base común: teselas con caché, trainer rápido (T4), export ONNX con paridad
   roads/               RoadNet: labels (Overture→máscara 3 estados), build (dataset), model
-  notebooks/           roads.ipynb (Colab) generado por make_notebook.py; tests/ = datos sin torch
+  veg/                 VegNet: labels (CHM+cobertura+edificios+vías), build (dataset), model (3 clases + altura)
+  notebooks/           roads.ipynb, vegetation.ipynb (Colab) generados por make_notebook.py; tests/ = datos sin torch
 scripts/             herramientas: verify, prune-imports + andamiaje de plataforma (abajo)
 ```
 
@@ -47,7 +48,7 @@ scripts/             herramientas: verify, prune-imports + andamiaje de platafor
 ```
 data/      descarga y parseo      fetch-city (server fn) · overpass+parse-osm · fetch-overture+parse-overture
                                   duckdb-client · tiles (por teselas) · satellite · prefetch · land-data · mapillary(.server)
-core/      sin dependencias       types · config (cfg: TODAS las constantes de ajuste) · geo · presets · simplify · height · filename
+core/      sin dependencias       types · attachments (WeakMap: datos derivados NO serializables, p. ej. máscara de VegNet) · config (cfg: TODAS las constantes de ajuste) · geo · presets · simplify · height · filename
 terrain/   relieve                elevation (DEM→HeightGrid) · despike · flatten (aplana calles/manzanas) · terrain-material · terrain-geometry
 roads/     vías                   roads · road-spec · road-marks · road-surface · ribbons · bridges · tunnels
 buildings/ edificios              building-geometry (extrusión, techos, color) · roofs · roof-data · facade-materials · window-textures
@@ -71,9 +72,11 @@ Pipeline: `store.generate()` → `data/*` (CityData: edificios, vías, agua, ext
 - **Ejes:** coordenadas locales en metros. Los features usan `z = -norte`; `HeightGrid.zs` usa `+norte`.
   Para altura en un feature: `terrain-geometry.heightAtFeature(grid, x, zFeat)` (hace el signo por ti).
 - **Sincronía TS ⇄ Python:** `ai/ai-schema.ts` ⇄ `ml/common.py` (clases); `ai/street-select.ts`+`street-color.ts` ⇄ `ml/street.py`;
-  `OVERTURE_RELEASE` en `data/parse-overture.ts` ⇄ `ml/build_dataset.py`. Si cambias uno, cambia el otro y reentrena.
+  `OVERTURE_RELEASE` en `data/parse-overture.ts` ⇄ `ml/build_dataset.py`. Overture RETIRA releases: el visor (`resolveRelease`) y `ml/kit/overture.py` (roads/veg) descubren el más reciente que exista; `build_dataset.py`/`build_facade_dataset.py` (scripts antiguos) siguen con la constante fija.
 - `ml/roads/labels.py` `road_width` ⇄ `roads/roads.ts` `roadWidth`; `ml/kit/config.py` OVERTURE_RELEASE ⇄ `parse-overture.ts`; `ml/roads/model.py` SIZE/M_PER_PX ⇄ `road-net.json` (el visor lee `input_size`/`m_per_px`/`threshold` del .json).
-- **Modelos:** `public/models/*.onnx|json` (building-net, facade-net, road-net). Si `INPUT_SIZE`/`WINDOW_M` cambian hay que reentrenar (el visor los lee del `.json`).
+- `ml/veg/labels.py` COVER/H_SCALE ⇄ `nature/vegetation.ts` COVER y `ai/veg-net.ts` (canales de salida: clases del .json + altura en m; altura en uint8 = m×4).
+- **`CityData` debe seguir siendo serializable** (lo devuelven server functions): nada de funciones dentro; usar `core/attachments.ts`.
+- **Modelos:** `public/models/*.onnx|json` (building-net, facade-net, road-net, veg-net). Si `INPUT_SIZE`/`WINDOW_M` cambian hay que reentrenar (el visor los lee del `.json`).
 - **Constantes de ajuste** van en `core/config.ts` (`cfg`), no dispersas. Nada de `localStorage` fuera de lo existente.
 - **Server functions** (`createServerFn`): `fetch-city`, `fetch-overture`, `mapillary`. Los archivos `*.server.ts` no pueden importarse desde cliente.
 - **Calidad de geometría:** tras tocar `terrain/`, `roads/` o `scene/`, corre `npm run check:scenes`; añade un escenario si arreglas un bug nuevo.
@@ -99,7 +102,9 @@ Viene de la plantilla del constructor de apps y **no tiene relación con la ciud
 
 ## Modelos nuevos de IA (estado)
 
-- **Vías (RoadNet):** hecho de punta a punta. `ml/notebooks/roads.ipynb` → `road-net.onnx/json` → `ai/road-net.ts` → `roads/road-refine.ts`
-  (reglas de seguridad probadas en `check:scenes`). **El código de entrenamiento (`ml/kit/trainer.py`, `export.py`, `roads/model.py`) NO se ha
-  podido ejecutar en el entorno de trabajo (sin torch/GPU)**: la primera corrida en Colab puede destapar errores; arreglarlos ahí.
-- **Vegetación y color/textura de edificios:** pendientes. Reutilizar `ml/kit` (el trainer ya soporta multiclase) y el patrón de `road-net.ts`.
+- **Vías (RoadNet) y vegetación (VegNet):** hechos de punta a punta. Notebook Colab → `.onnx/.json` → `ai/*-net.ts` → consumo
+  (`roads/road-refine.ts`, `nature/vegetation.ts`), con reglas de seguridad probadas en `check:scenes`.
+  VegNet es multitarea (suelo/árbol/baja + altura de dosel m); etiquetas = Meta/WRI CHM v1 (predicción, no campo) + Overture; ver `ml/veg/labels.py`.
+  **El código de entrenamiento (`ml/kit/trainer.py`, `export.py`, `*/model.py`) y la lectura remota del CHM (`veg/build.ChmReader`) NO se han
+  podido ejecutar en el entorno de trabajo (sin torch/GPU/S3)**: la primera corrida en Colab puede destapar errores; arreglarlos ahí.
+- **Color/textura de edificios:** pendiente. Reutilizar `ml/kit` y el patrón de `ai/aerial.ts` + `veg-net.ts`.

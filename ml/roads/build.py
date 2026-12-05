@@ -10,7 +10,7 @@ from collections import defaultdict
 
 import numpy as np
 
-from kit.config import OVERTURE_RELEASE
+from kit.overture import parquet_source
 from kit.geo import M_PER_DEG_LAT, M_PER_DEG_LON, crop_window, tiles_for_window
 from kit.tiles import TileStore
 from roads.labels import NON_CARRIAGEWAY, rasterize
@@ -50,14 +50,14 @@ def _has_flag(v, flag):
     return False
 
 
-def query_segments(bbox, release=OVERTURE_RELEASE):
+def query_segments(bbox, release=None):
     """Segmentos de Overture que tocan el bbox → lista de dicts listos para `labels.rasterize`."""
     import duckdb
 
     min_lon, min_lat, max_lon, max_lat = bbox
     con = duckdb.connect()
     con.execute("INSTALL spatial; LOAD spatial; INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2';")
-    src = f"read_parquet('s3://overturemaps-us-west-2/release/{release}/theme=transportation/type=segment/*', hive_partitioning=1)"
+    src = parquet_source("transportation", "segment", release)
     where = (f"bbox.xmax >= {min_lon} AND bbox.xmin <= {max_lon} AND bbox.ymax >= {min_lat} AND bbox.ymin <= {max_lat}")
     try:
         rows = con.execute(f"SELECT subtype, class, subclass, road_surface, width_rules, road_flags, ST_AsText(geometry) FROM {src} WHERE {where}").fetchall()

@@ -10,6 +10,7 @@ import { getCityAssets } from "../data/prefetch";
 import { createFacadeMaterial } from "../buildings/facade-materials";
 import { buildWaterMesh } from "../nature/water";
 import { analyzeVegetation } from "../nature/vegetation";
+import { getVegMask } from "../core/attachments";
 import { clipRoads, despikeGrid } from "../terrain/despike";
 import { flattenTerrain, type FlattenStats, type RoadProfile } from "../terrain/flatten";
 import type { Bridge } from "../roads/bridges";
@@ -299,8 +300,8 @@ export async function buildCityMeshes(
     try {
       onProgress?.(0.94, "Placing vegetation…");
       const veg = satCanvas
-        ? timed("analyzeVegetation", () => analyzeVegetation(satCanvas, vegData, roofSampler))
-        : { trees: [], grass: [], coverUsed: false };
+        ? timed("analyzeVegetation", () => analyzeVegetation(satCanvas, vegData, roofSampler, undefined, getVegMask(data)))
+        : { trees: [], grass: [], coverUsed: false, aiCoverage: 0 };
       const built = await buildVegetation(veg.trees, veg.grass, groundAt, {
         x: (data.extent.minX + data.extent.maxX) / 2,
         z: (data.extent.minZ + data.extent.maxZ) / 2,

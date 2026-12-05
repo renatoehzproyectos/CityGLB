@@ -63,3 +63,32 @@ def crop_window(store, lon_c, lat_c, size_px, mpp):
     ox, oy = tx0 * TILE, ty0 * TILE
     out = Image.fromarray(mosaic).resize((size_px, size_px), Image.BICUBIC, box=(x0 - ox, y0 - oy, x1 - ox, y1 - oy))
     return np.asarray(out)
+
+
+MERC_HALF = 20037508.342789244  # semicircunferencia de EPSG:3857 (m)
+
+
+def window_mercator_bounds(lon_c, lat_c, size_px, mpp, z):
+    """(xmin, ymin, xmax, ymax) en EPSG:3857 de EXACTAMENTE la ventana que devuelve `crop_window`.
+    Sirve para remuestrear un ráster externo (p. ej. altura de dosel) sobre la misma rejilla que la imagen."""
+    cx, cy = lonlat_to_px(lon_c, lat_c, z)
+    half = size_px * mpp / native_mpp(lat_c, z) / 2
+    n = TILE * 2**z
+    to_x = lambda px: px / n * 2 * MERC_HALF - MERC_HALF  # noqa: E731
+    to_y = lambda py: MERC_HALF - py / n * 2 * MERC_HALF  # noqa: E731
+    return to_x(cx - half), to_y(cy + half), to_x(cx + half), to_y(cy - half)
+
+
+def quadkey(lon, lat, level):
+    """Quadkey de Bing/Meta (nivel `level`) que contiene el punto. Los mosaicos de altura de dosel se nombran así."""
+    lat = max(-85.05112878, min(85.05112878, lat))
+    n = 2**level
+    x = int((lon + 180.0) / 360.0 * n)
+    r = math.radians(lat)
+    y = int((1.0 - math.log(math.tan(r) + 1.0 / math.cos(r)) / math.pi) / 2.0 * n)
+    x, y = min(n - 1, max(0, x)), min(n - 1, max(0, y))
+    key = ""
+    for i in range(level, 0, -1):
+        mask = 1 << (i - 1)
+        key += str((1 if x & mask else 0) + (2 if y & mask else 0))
+    return key

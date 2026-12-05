@@ -78,3 +78,9 @@ supera, el modelo no aporta. Ojo con las licencias de las fotos (CC BY-SA, Mapil
 3. Copia `road-net.onnx` y `road-net.json` a `public/models/`. El interruptor «IA propia de vías» del panel los usa.
 
 `python notebooks/make_notebook.py roads` regenera el notebook; `npm run test:ml` prueba la parte de datos sin GPU.
+
+## VegNet (vegetación) en Colab
+
+Igual que RoadNet pero con `ml/notebooks/vegetation.ipynb`: un modelo multitarea (suelo/árbol/baja + altura de dosel).
+Etiquetas: altura de dosel Meta/WRI v1 (AWS S3 `dataforgood-fb-data`, CC BY 4.0) + Overture. Copia `veg-net.onnx` y `veg-net.json`
+a `public/models/`. La celda 4 comprueba qué zonas tienen CHM antes de descargar nada.

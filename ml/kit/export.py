@@ -13,22 +13,24 @@ IMAGENET_STD = (0.229, 0.224, 0.225)
 
 
 class Deployable(nn.Module):
-    """[N,3,H,W] RGB en 0..1 → probabilidades (sigmoide si binario, softmax si multiclase)."""
+    """[N,3,H,W] RGB en 0..1 → probabilidades (sigmoide si binario, softmax si multiclase) o `post(logits)` si se da."""
 
-    def __init__(self, net, binary, mean=IMAGENET_MEAN, std=IMAGENET_STD):
+    def __init__(self, net, binary, mean=IMAGENET_MEAN, std=IMAGENET_STD, post=None):
         super().__init__()
-        self.net, self.binary = net, binary
+        self.net, self.binary, self.post = net, binary, post
         self.register_buffer("mean", torch.tensor(mean).view(1, 3, 1, 1))
         self.register_buffer("std", torch.tensor(std).view(1, 3, 1, 1))
 
     def forward(self, x):
         y = self.net((x - self.mean) / self.std)
+        if self.post is not None:  # salida a medida (p. ej. clases + altura)
+            return self.post(y)
         return torch.sigmoid(y) if self.binary else torch.softmax(y, 1)
 
 
-def export_onnx(net, path, size, meta, binary=True, example=None, tol=2e-3):
+def export_onnx(net, path, size, meta, binary=True, example=None, tol=2e-3, post=None):
     """Escribe `path` (.onnx) y su .json con `meta`. `example`: lote [n,3,size,size] float32 0..1 para la paridad."""
-    dep = Deployable(net.cpu().eval(), binary).eval()
+    dep = Deployable(net.cpu().eval(), binary, post=post).eval()
     dummy = torch.zeros(1, 3, size, size)
     kw = dict(input_names=["input"], output_names=["prob"],
               dynamic_axes={"input": {0: "n"}, "prob": {0: "n"}}, opset_version=17)

@@ -183,7 +183,8 @@ function addTreeTier(
   const dummy = new THREE.Object3D();
   for (const t of list) {
     const h = hash(t.x, t.z);
-    const hgt = Math.min(18, Math.max(3.5, 3.2 + 1.9 * t.r));
+    // altura real del modelo (VegNet) si existe; si no, estimada del radio de copa
+    const hgt = t.h ? Math.min(35, Math.max(3.5, t.h)) : Math.min(18, Math.max(3.5, 3.2 + 1.9 * t.r));
     const vi = Math.min(set.length - 1, Math.floor(h * set.length * 0.999));
     const g = groundAt ? groundAt(t.x, t.z) : 0;
     // el DSM ya incluye el dosel: en zonas densas la base se hunde para no flotar

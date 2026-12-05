@@ -11,6 +11,7 @@ import { buildBridges, collectBridges } from "../roads/bridges";
 import { buildTunnels, planTunnels } from "../roads/tunnels";
 import { buildRoadIndex, pushOffRoads, roadWidth } from "../roads/roads";
 import { refineRoads, type RoadMask } from "../roads/road-refine";
+import { detectCanopy, detectGrass, rasterizeVegMask, type AiVeg } from "../nature/vegetation";
 import type { CityData } from "../core/types";
 
 type Result = { scene: string; name: string; ok: boolean; detail: string };
@@ -234,6 +235,58 @@ scene = "Corrección de vías con máscara de IA (sintética)";
   const cap = mk();
   refineRoads([cap], strip(5, 6), { maxOffset: 4 });
   check("desplazamiento limitado a ±4 m", Math.abs(cap.pts[1][1] - 4) < 0.01, `z ${z0(cap)}`);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+scene = "Vegetación con IA (máscara sintética)";
+{
+  const W = 200, H = 200;
+  const blank = (): AiVeg => ({ tree: new Uint8Array(W * H), low: new Uint8Array(W * H), hgt: new Uint8Array(W * H), known: new Uint8Array(W * H) });
+  const gray = new Uint8ClampedArray(W * H * 4).fill(128); // imagen sin nada verde: el detector por color no vería nada
+  const crowns: [number, number, number][] = [[50, 50, 15], [150, 150, 25]]; // x, y, altura en m
+  const make = (knownFrom: (x: number) => boolean) => {
+    const ai = blank();
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      ai.known[i] = knownFrom(x) ? 1 : 0;
+      for (const [cx, cy, h] of crowns) {
+        const d = Math.hypot(x - cx, y - cy);
+        if (d <= 3.5) { ai.tree[i] = Math.round(255 - d * 10); ai.hgt[i] = h * 4; }
+      }
+      if (x >= 100 && x < 190 && y >= 20 && y < 80) ai.low[i] = 220;
+    }
+    return ai;
+  };
+
+  const ai = make(() => true);
+  const trees = detectCanopy(gray, W, H, 1, null, 14000, null, ai);
+  check("el modelo encuentra las 2 copas aunque el color no las delate", trees.length === 2, `${trees.length} árboles`);
+  const near = (t: { px: number; py: number }, c: number[]) => Math.hypot(t.px - c[0], t.py - c[1]);
+  const t1 = trees.find((t) => near(t, crowns[0]) < 4), t2 = trees.find((t) => near(t, crowns[1]) < 4);
+  check("cada árbol cae sobre su copa", !!t1 && !!t2, trees.map((t) => `(${t.px},${t.py})`).join(" "));
+  check("altura real del modelo (15 m y 25 m)", !!t1?.h && !!t2?.h && Math.abs(t1.h - 15) < 1 && Math.abs(t2.h - 25) < 1, `${t1?.h?.toFixed(1)} y ${t2?.h?.toFixed(1)} m`);
+  check("radio medido en la máscara (≈3,5 m)", !!t1 && Math.abs(t1.r - 3.5) < 1.0, `r = ${t1?.r.toFixed(2)} m`);
+
+  const patches = detectGrass(gray, W, H, 1, null, null, 9000, ai);
+  const inLow = patches.every((g) => g.x >= 97 && g.x <= 193 && g.z >= 17 && g.z <= 83);
+  check("césped solo donde el modelo ve vegetación baja", patches.length > 20 && inLow, `${patches.length} parches, todos dentro: ${inLow}`);
+
+  // el modelo manda sobre el color: «verde» que el modelo dice que NO es árbol (techo verde, cultivo) no da árboles
+  const green = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < W * H; i++) { green[i * 4] = 30; green[i * 4 + 1] = 80; green[i * 4 + 2] = 30; green[i * 4 + 3] = 255; }
+  const none = blank(); none.known.fill(1);
+  check("el modelo veta falsos positivos del color", detectCanopy(green, W, H, 1, null, 14000, null, none).length === 0, "0 árboles sobre verde que el modelo descarta");
+  check("sin modelo, ese mismo verde sí da árboles (detector clásico intacto)", detectCanopy(green, W, H, 1, null, 14000, null, null).length > 50, "clásico activo");
+
+  // híbrido: modelo en la mitad izquierda, color en la derecha
+  const half = make((x) => x < 100);
+  const mixed = detectCanopy(green, W, H, 1, null, 14000, null, half);
+  const left = mixed.filter((t) => t.px < 100), right = mixed.filter((t) => t.px >= 100);
+  check("híbrido: izquierda por modelo (con altura), derecha por color (sin altura)", left.length === 1 && left[0].h !== undefined && right.length > 20 && right.every((t) => t.h === undefined), `izq ${left.length}, der ${right.length}`);
+
+  const ras = rasterizeVegMask({ sample: (x) => (x < 0 ? [0.5, 0.2, 12.5] : null) }, { minX: -100, maxX: 100, minZ: -100, maxZ: 100 }, 100, 100);
+  const known = ras ? ras.known.reduce((a, b) => a + b, 0) / ras.known.length : 0;
+  check("rasterizado de la máscara: cobertura, probabilidades y altura", !!ras && Math.abs(known - 0.5) < 0.02 && ras.tree[0] === 128 && ras.hgt[0] === 50, `cobertura ${(known * 100).toFixed(0)} %`);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

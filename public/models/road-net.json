@@ -1,0 +1,31 @@
+{
+  "task": "road-segmentation",
+  "m_per_px": 0.5,
+  "window_m": 128.0,
+  "encoder": "mobilenet_v2",
+  "threshold": 0.6,
+  "metrics": {
+    "iou": 0.5951027870178223,
+    "threshold": 0.6,
+    "precision": 0.7621212005615234,
+    "recall": 0.7308580279350281,
+    "f1": 0.7461622868668834
+  },
+  "zones": [
+    "paris",
+    "berlin",
+    "phoenix",
+    "buenos_aires",
+    "tokio",
+    "nairobi",
+    "quebec_rural",
+    "texas_suburbio"
+  ],
+  "overture_release": "2026-11-18.0",
+  "imagery": "Esri World Imagery z18",
+  "version": 1,
+  "input_size": 256,
+  "onnx_parity_max_abs_diff": 4.589557647705078e-06,
+  "exported": "2026-12-05T16:46:23+00:00",
+  "size_mb": 15.94
+}
