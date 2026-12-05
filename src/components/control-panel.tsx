@@ -32,6 +32,8 @@ export function ControlPanel({ exportFn, dumpFn }: Props) {
   const streetColors = useStudio((s) => s.streetColors);
   const setStreetColors = useStudio((s) => s.setStreetColors);
   const aiBuildings = useStudio((s) => s.aiBuildings);
+  const aiRoads = useStudio((s) => s.aiRoads);
+  const setAiRoads = useStudio((s) => s.setAiRoads);
   const setAiBuildings = useStudio((s) => s.setAiBuildings);
   const realistic = useStudio((s) => s.realistic);
   const setRealistic = useStudio((s) => s.setRealistic);
@@ -332,6 +334,15 @@ export function ControlPanel({ exportFn, dumpFn }: Props) {
                 <p className="text-[10px] leading-snug text-subtle">
                   Modelo entrenado por ustedes (ml/), ejecutado en el navegador sobre la imagen aérea. Solo
                   completa lo que los datos no traen. Requiere public/models/building-net.onnx · regenera la escena.
+                </p>
+                <RowSwitch
+                  label="IA propia de vías (ancho y posición)"
+                  checked={aiRoads}
+                  onCheckedChange={setAiRoads}
+                />
+                <p className="text-[10px] leading-snug text-subtle">
+                  Segmenta la calzada en la imagen aérea y corrige el ancho y la posición de cada vía respecto de
+                  Overture (nunca pisa un ancho real). Requiere public/models/road-net.onnx · regenera la escena.
                 </p>
                 <div className="mt-2 flex flex-col gap-2 border-t border-border pt-3">
                   <RowSwitch

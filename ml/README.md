@@ -70,3 +70,11 @@ recortan igual (verificado: misma selección, mismo color, remuestreo a ≤1/255
 
 El entrenamiento imprime la exactitud y la de "adivinar siempre la clase más común": si no la
 supera, el modelo no aporta. Ojo con las licencias de las fotos (CC BY-SA, Mapillary).
+
+## RoadNet (vías) en Colab
+
+1. Sube la carpeta `ml/` a `Mi unidad/CityGLB/ml` en Drive y abre `ml/notebooks/roads.ipynb` en Colab (T4).
+2. Ejecuta las celdas en orden (la caché de teselas queda en Drive: si se corta, reanuda).
+3. Copia `road-net.onnx` y `road-net.json` a `public/models/`. El interruptor «IA propia de vías» del panel los usa.
+
+`python notebooks/make_notebook.py roads` regenera el notebook; `npm run test:ml` prueba la parte de datos sin GPU.

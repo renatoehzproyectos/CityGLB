@@ -8,6 +8,7 @@ const steps = [
   ["tipos (tsc)", "npx", ["tsc", "--noEmit"]],
   ["lint (eslint)", "npx", ["eslint", ".", "--max-warnings", "50"]],
   ["tests del proyecto", "npm", ["run", "test:core", "--silent"]],
+  ["tests de datos de ML (python)", "npm", ["run", "test:ml", "--silent"]],
   ["escenas sintéticas (23+ invariantes)", "npm", ["run", "check:scenes", "--silent"]],
   ...(fast ? [] : [["build de producción", "npx", ["vite", "build", "--logLevel", "error"]]]),
 ];

@@ -15,6 +15,8 @@ import { attachLandData } from "@/lib/city/data/land-data";
 import { createTileStreetEnricher, prefetchStreetList } from "@/lib/city/ai/street-enrich";
 import { loadFacadeNet } from "@/lib/city/ai/facade-net";
 import { loadBuildingNet } from "@/lib/city/ai/building-net";
+import { enrichRoadsWithAI } from "@/lib/city/ai/road-enrich";
+import { loadRoadNet } from "@/lib/city/ai/road-net";
 import { toast } from "sonner";
 
 type Layers = {
@@ -41,6 +43,9 @@ type StudioState = {
   /** Modelo propio (ONNX): altura, techo y material de edificios desde la imagen aérea. */
   aiBuildings: boolean;
   setAiBuildings: (on: boolean) => void;
+  /** Modelo propio (ONNX): corrige ancho y posición de las vías con la imagen aérea. */
+  aiRoads: boolean;
+  setAiRoads: (on: boolean) => void;
   /** Color real de fachadas desde fotos de calle (Mapillary). */
   streetColors: boolean;
   setStreetColors: (on: boolean) => void;
@@ -95,6 +100,8 @@ export const useStudio = create<StudioState>((set, get) => ({
   satellite: true,
   aiBuildings: true,
   setAiBuildings: (on) => set({ aiBuildings: on }),
+  aiRoads: true,
+  setAiRoads: (on) => set({ aiRoads: on }),
   streetColors: true,
   setStreetColors: (on) => set({ streetColors: on }),
   realistic: REALISTIC_ON,
@@ -196,6 +203,7 @@ export const useStudio = create<StudioState>((set, get) => ({
         satellite: st0.satellite,
         streetColors: st0.streetColors,
         aiBuildings: st0.aiBuildings,
+        aiRoads: st0.aiRoads,
         realistic: st0.realistic,
       });
     }
@@ -238,6 +246,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       const streetListP = get().streetColors ? prefetchStreetList(box) : undefined;
       if (get().streetColors) void loadFacadeNet();
       if (get().aiBuildings) void loadBuildingNet();
+      if (get().aiRoads) void loadRoadNet();
 
       // Calienta los chunks pesados del visor (three, escena, export) mientras se espera a la red:
       // así no se descargan/parsean DESPUÉS de tener los datos (antes costaba ~1-2 s sin registrar).
@@ -366,7 +375,39 @@ export const useStudio = create<StudioState>((set, get) => ({
         }
       };
 
-      await timedAsync("Cola final: terreno + calle + IA (en paralelo)", () => Promise.all([landDone, streetTask(), aiTask()]));
+
+      // IA de vías: necesita TODAS las vías (llegan con las capas de terreno) y la imagen aérea.
+      const roadAiTask = async () => {
+        if (!get().aiRoads || !data.roads?.length) return;
+        try {
+          const st = get();
+          const sat = await getCityAssets(box, {
+            satellite: true,
+            hdSatellite: st.satellite && st.realistic.hdSatellite,
+            flatTerrain: false,
+          }).sat;
+          if (!sat) {
+            toast.warning("IA de vías: no se pudo descargar la imagen aérea. Se usan los datos de Overture.");
+            return;
+          }
+          const res = await timedAsync("IA de vías: ancho y posición", () =>
+            enrichRoadsWithAI(data, sat, {
+              onProgress: (done, total) => set({ progressLabel: `IA de vías ${done}/${total}…` }),
+            }),
+          );
+          dlog.info(`IA de vías: ${JSON.stringify(res)}`);
+          if (res.noModel) {
+            toast.warning("IA de vías: no hay modelo en /models (road-net.onnx). Entrénalo con ml/notebooks/roads.ipynb y cópialo. Se usan los datos de Overture.");
+          } else if (res.warning) {
+            toast.warning(`IA de vías: ${res.warning}`);
+          }
+        } catch (e) {
+          console.warn("[generate] IA de vías falló", e);
+          toast.warning("IA de vías falló; se usan los datos de Overture.");
+        }
+      };
+
+      await timedAsync("Cola final: terreno + calle + IA (en paralelo)", () => Promise.all([landDone.then(roadAiTask), streetTask(), aiTask()]));
       dlog.info(
         `Datos listos: ${data.buildings.length} edificios, ${data.roads?.length ?? 0} vías ` +
           `(${data.roads?.filter((r) => r.bridge).length ?? 0} puente, ${data.roads?.filter((r) => r.tunnel).length ?? 0} túnel), ` +

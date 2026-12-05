@@ -15,6 +15,7 @@ Stack: TanStack Start + React 19 + Vite 8 + three + zustand + onnxruntime-web. I
 | `npm run dev` | Servidor en `0.0.0.0:8080` (puerto fijo: contrato de la vista previa). |
 | `npm run check:scenes` | Escenas sintéticas con invariantes de calidad (calles, puentes, túneles, árboles). Es la red de seguridad de la geometría. |
 | `npm run prune-imports [ruta…]` | Quita imports sin uso (basado en tsc). Úsalo tras mover/extraer código. |
+| `npm run test:ml` | Tests de datos de ML en Python (sin torch ni red). |
 | `npm run lint:fix` | Autofix de eslint. |
 | `npm run test:core` / `test:platform` | Tests del proyecto / tests de la plataforma (ver «Plataforma»). |
 
@@ -34,7 +35,10 @@ src/
     control-panel.tsx · map-picker.tsx (leaflet) · game-hud.tsx · vehicle-hud.tsx · ui/ (shadcn)
   lib/city/          TODO el dominio. Un directorio por responsabilidad (abajo)
   lib/debug-log.ts   dlog/timed/timedAsync + volcado de sesión (lo usa todo el pipeline)
-ml/                  entrenamiento Python (BuildingNet, FacadeNet) → public/models/*.onnx  (ver ml/README.md)
+ml/                  entrenamiento Python → public/models/*.onnx (ver ml/README.md)
+  kit/                 base común: teselas con caché, trainer rápido (T4), export ONNX con paridad
+  roads/               RoadNet: labels (Overture→máscara 3 estados), build (dataset), model
+  notebooks/           roads.ipynb (Colab) generado por make_notebook.py; tests/ = datos sin torch
 scripts/             herramientas: verify, prune-imports + andamiaje de plataforma (abajo)
 ```
 
@@ -68,7 +72,8 @@ Pipeline: `store.generate()` → `data/*` (CityData: edificios, vías, agua, ext
   Para altura en un feature: `terrain-geometry.heightAtFeature(grid, x, zFeat)` (hace el signo por ti).
 - **Sincronía TS ⇄ Python:** `ai/ai-schema.ts` ⇄ `ml/common.py` (clases); `ai/street-select.ts`+`street-color.ts` ⇄ `ml/street.py`;
   `OVERTURE_RELEASE` en `data/parse-overture.ts` ⇄ `ml/build_dataset.py`. Si cambias uno, cambia el otro y reentrena.
-- **Modelos:** `public/models/*.onnx|json`. Si `INPUT_SIZE`/`WINDOW_M` cambian hay que reentrenar (el visor los lee del `.json`).
+- `ml/roads/labels.py` `road_width` ⇄ `roads/roads.ts` `roadWidth`; `ml/kit/config.py` OVERTURE_RELEASE ⇄ `parse-overture.ts`; `ml/roads/model.py` SIZE/M_PER_PX ⇄ `road-net.json` (el visor lee `input_size`/`m_per_px`/`threshold` del .json).
+- **Modelos:** `public/models/*.onnx|json` (building-net, facade-net, road-net). Si `INPUT_SIZE`/`WINDOW_M` cambian hay que reentrenar (el visor los lee del `.json`).
 - **Constantes de ajuste** van en `core/config.ts` (`cfg`), no dispersas. Nada de `localStorage` fuera de lo existente.
 - **Server functions** (`createServerFn`): `fetch-city`, `fetch-overture`, `mapillary`. Los archivos `*.server.ts` no pueden importarse desde cliente.
 - **Calidad de geometría:** tras tocar `terrain/`, `roads/` o `scene/`, corre `npm run check:scenes`; añade un escenario si arreglas un bug nuevo.
@@ -91,3 +96,10 @@ Viene de la plantilla del constructor de apps y **no tiene relación con la ciud
 2. Refactor de estructura: mover con script (imports reescritos), `npm run prune-imports`, `tsc`, `check:scenes`, `build`.
 3. Cambios de comportamiento visual: no verificables aquí → pedir al usuario que lo mire y decirlo explícitamente.
 4. Archivos > ~400 líneas son candidatos a dividir (hoy: `fetch-overture.ts` 708, `tunnels.ts` 562, `city-viewer.tsx` ~550).
+
+## Modelos nuevos de IA (estado)
+
+- **Vías (RoadNet):** hecho de punta a punta. `ml/notebooks/roads.ipynb` → `road-net.onnx/json` → `ai/road-net.ts` → `roads/road-refine.ts`
+  (reglas de seguridad probadas en `check:scenes`). **El código de entrenamiento (`ml/kit/trainer.py`, `export.py`, `roads/model.py`) NO se ha
+  podido ejecutar en el entorno de trabajo (sin torch/GPU)**: la primera corrida en Colab puede destapar errores; arreglarlos ahí.
+- **Vegetación y color/textura de edificios:** pendientes. Reutilizar `ml/kit` (el trainer ya soporta multiclase) y el patrón de `road-net.ts`.

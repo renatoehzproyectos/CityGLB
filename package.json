@@ -24,7 +24,8 @@
     "test:platform": "node --test scripts/brand-check.test.mjs scripts/check-auth-invariant.test.mjs scripts/grok-pwa-plugin.test.mjs scripts/migration-plan.test.mjs scripts/with-app-env.test.mjs scripts/write-atomic.test.mjs",
     "verify": "node scripts/verify.mjs",
     "prune-imports": "node scripts/prune-imports.mjs",
-    "lint:fix": "eslint . --fix"
+    "lint:fix": "eslint . --fix",
+    "test:ml": "cd ml && python3 -m unittest discover -s tests"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.4",

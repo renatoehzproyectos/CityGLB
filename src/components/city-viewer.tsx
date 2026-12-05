@@ -472,6 +472,7 @@ export function CityViewer({
           "satélite": st.satellite,
           "modo realista": st.realistic,
           "IA de edificios": st.aiBuildings,
+          "IA de vías": st.aiRoads,
           "colores de calle": st.streetColors,
           "tamaño de caja (m)": st.boxSizeM,
         });

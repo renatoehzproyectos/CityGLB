@@ -49,6 +49,8 @@ export type RoadFeature = {
   surface?: string;
   /** ancho real (Overture width_rules) en m, cuando existe */
   realWidth?: number;
+  /** Ancho/posición corregidos con la máscara del modelo de vías (ai/road-enrich). */
+  ai?: boolean;
 };
 
 export type CityData = {

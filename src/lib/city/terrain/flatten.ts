@@ -173,9 +173,6 @@ export function flattenTerrain(src: HeightGrid, data: CityData): { grid: HeightG
     out[i] = g.data[i] * (1 - s) + S[i] * s;
   }
 
-  // Suelo SIN plataformas de edificio: las calles se perfilan sobre este campo. Así una calle junto a un edificio no\n  // lee el escalón de su plataforma y todas las calles que pasan por un mismo punto leen la misma cota.
-  const ground0 = Float32Array.from(out);
-
   // 3) Plataforma plana bajo cada edificio
   let pads = 0;
   for (const b of data.buildings) {
@@ -205,7 +202,7 @@ export function flattenTerrain(src: HeightGrid, data: CityData): { grid: HeightG
   // El perfil se lee de la estimación de SUELO (paso 2-3: mínimo local + plataformas), no del DSM crudo: el DSM
   // incluye edificios y copas, y una calle estrecha entre edificios leía su azotea (cintas flotando hasta 15 m
   // sobre el terreno real, media 3 m en el dump de Valparaíso). Es una copia: el corte de abajo no la altera.
-  const G = blur(ground0, w, h, Math.max(1, Math.round(4 / sp)), 2); // campo suave y compartido por todas las calles
+  const G = blur(Float32Array.from(out), w, h, 1, 1);
   const gG: HeightGrid = { ...g, data: G };
   const hAt = (x: number, z: number) => bilinear(gG, x, -z);
   let totalLen = 0;
@@ -229,17 +226,13 @@ export function flattenTerrain(src: HeightGrid, data: CityData): { grid: HeightG
     if (S.length < 2) continue;
     // perfil: altura en el eje, suavizada a lo largo de la vía (quita ruido de edificios/copas)
     const p = S.map(([x, z]) => hAt(x, z));
-    // La ventana se encoge hacia los extremos (w2 = 0 en el primero y el último punto): los extremos conservan la cota del
-    // campo en ese punto, igual para todas las calles que llegan al mismo cruce. Antes la ventana de 24 m x 3 pasadas
-    // convertía las calles cortas en una meseta plana (media de toda la calle) y dejaba escalones de 2-3 m en los cruces.
-    const win = Math.max(1, Math.round(12 / baseStep));
-    for (let pass = 0; pass < 2; pass++) {
+    const win = Math.max(2, Math.round(24 / baseStep));
+    for (let pass = 0; pass < 3; pass++) {
       const q = p.slice();
       for (let i = 0; i < p.length; i++) {
-        const w2 = Math.min(win, i, p.length - 1 - i);
-        let sum = 0;
-        for (let k = i - w2; k <= i + w2; k++) sum += q[k];
-        p[i] = sum / (2 * w2 + 1);
+        let sum = 0, c = 0;
+        for (let k = Math.max(0, i - win); k <= Math.min(p.length - 1, i + win); k++) { sum += q[k]; c++; }
+        p[i] = sum / c;
       }
     }
     // la cinta no puede quedar colgada: el suavizado promedia barrancos/orillas (extremos junto a puentes y cauces)
@@ -324,87 +317,6 @@ export function flattenTerrain(src: HeightGrid, data: CityData): { grid: HeightG
       }
     });
     items.forEach((it, ii) => { it.width += grow[ii]; }); // al final: así el ensanche es simétrico entre las dos vías
-  }
-
-  // 4c) Continuidad en los cruces. Los extremos que coinciden (≤ 2.5 m) se igualan a la cota media del cruce y el cambio se
-  //     reparte suavemente a lo largo de cada calle; los extremos sueltos que mueren sobre el costado de otra calle (T) se
-  //     empalman a la cota de esa calle. Así no quedan escalones ni "saltos" entre tramos.
-  {
-    const cum = items.map((it) => {
-      const s2 = [0];
-      for (let i = 1; i < it.S.length; i++) s2.push(s2[i - 1] + Math.hypot(it.S[i][0] - it.S[i - 1][0], it.S[i][1] - it.S[i - 1][1]));
-      return s2;
-    });
-    const applyDelta = (ii: number, start: boolean, d: number, tMax: number) => {
-      const it = items[ii], s2 = cum[ii], tot = s2[s2.length - 1], T = Math.min(tMax, tot / 2);
-      if (!(T > 0) || !Number.isFinite(d)) return;
-      for (let i = 0; i < it.p.length; i++) {
-        const t = Math.max(0, 1 - (start ? s2[i] : tot - s2[i]) / T);
-        it.p[i] += d * t * t * (3 - 2 * t);
-      }
-    };
-    type End = { ii: number; start: boolean };
-    const endY = (e: End) => (e.start ? items[e.ii].p[0] : items[e.ii].p[items[e.ii].p.length - 1]);
-    const clusters: { x: number; z: number; ends: End[] }[] = [];
-    const cg = new Map<string, number[]>();
-    const clusterOf = new Map<string, number>();
-    items.forEach((it, ii) => ([true, false] as const).forEach((start) => {
-      const q = start ? it.S[0] : it.S[it.S.length - 1];
-      const cx = Math.floor(q[0] / 8), cz = Math.floor(q[1] / 8);
-      let best = -1, bd = 2.5;
-      for (let ax = -1; ax <= 1; ax++) for (let az = -1; az <= 1; az++) for (const ci of cg.get(`${cx + ax},${cz + az}`) ?? []) {
-        const d = Math.hypot(clusters[ci].x - q[0], clusters[ci].z - q[1]);
-        if (d < bd) { bd = d; best = ci; }
-      }
-      if (best < 0) {
-        best = clusters.length;
-        clusters.push({ x: q[0], z: q[1], ends: [] });
-        const k = `${cx},${cz}`, a = cg.get(k); if (a) a.push(best); else cg.set(k, [best]);
-      }
-      const c = clusters[best];
-      c.x += (q[0] - c.x) / (c.ends.length + 1); c.z += (q[1] - c.z) / (c.ends.length + 1);
-      c.ends.push({ ii, start });
-      clusterOf.set(`${ii}:${start ? 0 : 1}`, best);
-    }));
-    const deltas: { ii: number; start: boolean; d: number }[] = [];
-    for (const c of clusters) {
-      if (c.ends.length < 2) continue;
-      const ys = c.ends.map(endY), mean = ys.reduce((a, b) => a + b, 0) / ys.length;
-      if (Math.max(...ys) - Math.min(...ys) > 4) continue; // otro nivel (paso a distinto nivel): no se une
-      c.ends.forEach((e, k) => deltas.push({ ii: e.ii, start: e.start, d: mean - ys[k] }));
-    }
-    for (const { ii, start, d } of deltas) applyDelta(ii, start, d, 50);
-
-    // empalmes en T: el extremo suelto toma la cota de la calle contra la que termina
-    const sh = new Map<string, { ii: number; k: number }[]>();
-    items.forEach((it, ii) => it.S.forEach(([x, z], k) => {
-      const key = `${Math.floor(x / 8)},${Math.floor(z / 8)}`, a = sh.get(key);
-      if (a) a.push({ ii, k }); else sh.set(key, [{ ii, k }]);
-    }));
-    const tj: { ii: number; start: boolean; d: number }[] = [];
-    items.forEach((it, ii) => ([true, false] as const).forEach((start) => {
-      const ci = clusterOf.get(`${ii}:${start ? 0 : 1}`);
-      if (ci !== undefined && clusters[ci].ends.length >= 2) return;
-      const ke = start ? 0 : it.S.length - 1, [x, z] = it.S[ke];
-      const cx = Math.floor(x / 8), cz = Math.floor(z / 8);
-      let bestD = Infinity, bestY = NaN;
-      for (let ax = -1; ax <= 1; ax++) for (let az = -1; az <= 1; az++) for (const e of sh.get(`${cx + ax},${cz + az}`) ?? []) {
-        if (e.ii === ii) continue;
-        const ot = items[e.ii];
-        // distancia al segmento más cercano de la otra calle (no solo a sus muestras)
-        for (let m = Math.max(0, e.k - 1); m <= Math.min(ot.S.length - 2, e.k); m++) {
-          const [ax2, az2] = ot.S[m], [bx2, bz2] = ot.S[m + 1];
-          const dx = bx2 - ax2, dz = bz2 - az2, l2 = dx * dx + dz * dz;
-          const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - ax2) * dx + (z - az2) * dz) / l2)) : 0;
-          const d = Math.hypot(x - (ax2 + dx * t), z - (az2 + dz * t));
-          if (d < bestD) { bestD = d; bestY = ot.p[m] + (ot.p[m + 1] - ot.p[m]) * t; }
-        }
-      }
-      if (bestD > 3 || !Number.isFinite(bestY)) return;
-      const d = bestY - it.p[ke];
-      if (Math.abs(d) <= 4) tj.push({ ii, start, d });
-    }));
-    for (const { ii, start, d } of tj) applyDelta(ii, start, d, 30);
   }
 
   for (const it of items) {

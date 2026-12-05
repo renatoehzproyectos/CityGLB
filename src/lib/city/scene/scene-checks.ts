@@ -10,6 +10,7 @@ import { buildRibbons } from "../roads/ribbons";
 import { buildBridges, collectBridges } from "../roads/bridges";
 import { buildTunnels, planTunnels } from "../roads/tunnels";
 import { buildRoadIndex, pushOffRoads, roadWidth } from "../roads/roads";
+import { refineRoads, type RoadMask } from "../roads/road-refine";
 import type { CityData } from "../core/types";
 
 type Result = { scene: string; name: string; ok: boolean; detail: string };
@@ -175,6 +176,64 @@ scene = "Ciudad plana con edificios";
   for (let i = 0; i < g.data.length; i++) dev = Math.max(dev, Math.abs(g.data[i] - 12));
   check("terreno plano se mantiene plano", dev < 0.6, `desviación máx ${dev.toFixed(2)} m`);
   check("plataformas por edificio", stats.pads === bs.length, `${stats.pads}/${bs.length}`);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+scene = "Corrección de vías con máscara de IA (sintética)";
+{
+  /** Máscara con una franja de asfalto de ancho `w` centrada en z = cz (con hueco opcional de línea central). */
+  const strip = (cz: number, w: number, o: { gap?: number; all?: boolean } = {}): RoadMask => ({
+    sample: (x, z) => {
+      if (Math.abs(z) > 40 || Math.abs(x) > 400) return NaN;
+      if (o.all) return 1;
+      const d = Math.abs(z - cz);
+      if (o.gap && d < o.gap / 2) return 0.1;
+      return d < w / 2 ? 0.95 : 0.02;
+    },
+  });
+  const mk = (cls = "residential", extra: Record<string, unknown> = {}) =>
+    ({ cls, width: roadWidth(cls), bridge: false, tunnel: false, pts: [[-150, 0], [-50, 0], [50, 0], [150, 0]] as [number, number][], ...extra }) as unknown as import("../core/types").RoadFeature;
+  const z0 = (r: import("../core/types").RoadFeature) => r.pts.map((p) => p[1].toFixed(2)).join(",");
+
+  const a = mk();
+  const st = refineRoads([a], strip(3, 8));
+  check("ancho real medido en la imagen (6 → 8 m)", Math.abs(a.width - 8) <= 0.75, `ancho ${a.width} m`);
+  check("vía desplazada hacia donde está el asfalto (+3 m)", Math.abs(a.pts[1][1] - 3) < 0.4 && Math.abs(a.pts[2][1] - 3) < 0.4, `z medios ${z0(a)}`);
+  check("los extremos (cruces) no se mueven", a.pts[0][1] === 0 && a.pts[3][1] === 0, `extremos ${a.pts[0][1]}, ${a.pts[3][1]}`);
+  check("estadísticas coherentes", st.refined === 1 && st.shifted === 1 && st.widthChanged === 1, JSON.stringify(st));
+
+  const g = mk();
+  refineRoads([g], strip(0, 6, { gap: 0.8 }));
+  check("línea central/sombra (hueco de 0,8 m) no parte la calzada", g.width === 6 && g.ai !== true, `ancho ${g.width}, ai=${g.ai}`);
+
+  const rw = mk("residential", { realWidth: 5 });
+  refineRoads([rw], strip(2, 9));
+  check("nunca pisa un ancho real de Overture (sí corrige la posición)", rw.width === 6 && Math.abs(rw.pts[1][1] - 2) < 0.4, `ancho ${rw.width}, z ${z0(rw)}`);
+
+  const skip = [mk("footway"), mk("residential", { tunnel: true }), mk("residential", { bridge: true })];
+  const before = skip.map(z0), w0 = skip.map((r) => r.width);
+  refineRoads(skip, strip(3, 12));
+  check("senda, túnel y puente no se tocan", skip.every((r, i) => z0(r) === before[i] && r.width === w0[i]), "sin cambios");
+
+  const lot = mk();
+  refineRoads([lot], strip(0, 0, { all: true }));
+  check("asfalto contiguo (aparcamiento/plaza) → inconcluso, sin cambios", lot.width === 6 && z0(lot) === "0.00,0.00,0.00,0.00", `ancho ${lot.width}`);
+
+  const none = mk();
+  refineRoads([none], strip(0, 0.0001));
+  check("sin asfalto en la imagen → sin cambios", none.width === 6 && none.ai !== true, `ancho ${none.width}`);
+
+  const out = mk();
+  refineRoads([out], { sample: () => NaN });
+  check("zona no analizada (NaN) → sin cambios", out.width === 6 && out.ai !== true, `ancho ${out.width}`);
+
+  const dual = mk();
+  refineRoads([dual], strip(0, 22));
+  check("calzada doble/ancha implausible (22 m) se descarta", dual.width === 6, `ancho ${dual.width}`);
+
+  const cap = mk();
+  refineRoads([cap], strip(5, 6), { maxOffset: 4 });
+  check("desplazamiento limitado a ±4 m", Math.abs(cap.pts[1][1] - 4) < 0.01, `z ${z0(cap)}`);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
