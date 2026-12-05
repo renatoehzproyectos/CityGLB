@@ -11,6 +11,8 @@ import { getCityAssets } from "@/lib/city/data/prefetch";
 import { fetchCityTiled } from "@/lib/city/data/tiles";
 import { fetchLandLayersFn } from "@/lib/city/data/fetch-overture";
 import { attachLandData } from "@/lib/city/data/land-data";
+import { enrichFacadesWithStreetView } from "@/lib/city/data/streetview-enrich";
+import { toast } from "sonner";
 
 type Layers = {
   buildings: boolean;
@@ -33,6 +35,9 @@ type StudioState = {
   layers: Layers;
   /** Drape free Esri World Imagery on the terrain (no API key). */
   satellite: boolean;
+  /** Color real de fachadas desde Google Street View (de pago, clave GOOGLESV_KEY en el servidor). */
+  streetView: boolean;
+  setStreetView: (on: boolean) => void;
   /** Modo realista: satélite HD y cielo. */
   realistic: RealisticOptions;
   setRealistic: (partial: Partial<RealisticOptions>) => void;
@@ -82,6 +87,8 @@ export const useStudio = create<StudioState>((set, get) => ({
   stats: null,
   layers: { buildings: true, terrain: true, water: true, vegetation: true },
   satellite: true,
+  streetView: false,
+  setStreetView: (on) => set({ streetView: on }),
   realistic: REALISTIC_ON,
   setRealistic: (partial) => set((s) => ({ realistic: { ...s.realistic, ...partial } })),
   setRealisticMode: (on) =>
@@ -179,6 +186,7 @@ export const useStudio = create<StudioState>((set, get) => ({
         boxSizeM: st0.boxSizeM,
         layers: st0.layers,
         satellite: st0.satellite,
+        streetView: st0.streetView,
         realistic: st0.realistic,
       });
     }
@@ -274,6 +282,20 @@ export const useStudio = create<StudioState>((set, get) => ({
       await landP.then((land) => {
         if (land) attachLandData(data, land);
       });
+      if (get().streetView) {
+        set({ progress: 42, progressLabel: "Fachadas desde Street View…" });
+        try {
+          const res = await timedAsync("Street View: color de fachadas", () =>
+            enrichFacadesWithStreetView(data, (d, t) => set({ progressLabel: `Fachadas desde Street View ${d}/${t}…` })),
+          );
+          dlog.info(`Street View: ${JSON.stringify(res)}`);
+          if (res.notConfigured) toast.warning("Street View: falta GOOGLESV_KEY en el servidor. Se usan los colores estándar.");
+          else if (res.warning && res.applied === 0) toast.warning(`Street View: ${res.warning}`);
+        } catch (e) {
+          console.warn("[generate] Street View falló", e);
+          toast.warning("Street View falló; se usan los colores estándar.");
+        }
+      }
       dlog.info(
         `Datos listos: ${data.buildings.length} edificios, ${data.roads?.length ?? 0} vías ` +
           `(${data.roads?.filter((r) => r.bridge).length ?? 0} puente, ${data.roads?.filter((r) => r.tunnel).length ?? 0} túnel), ` +

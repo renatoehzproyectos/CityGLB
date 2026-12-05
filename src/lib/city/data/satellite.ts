@@ -50,11 +50,16 @@ const tileUrl = (z: number, x: number, y: number) =>
   TILE.replace("{z}", String(z)).replace("{y}", String(y)).replace("{x}", String(x));
 
 /** El aviso "Map data not yet available" es casi uniforme: baja desviación de luminancia. */
+let phCtx: CanvasRenderingContext2D | null = null;
 function isPlaceholder(img: HTMLImageElement): boolean {
   try {
-    const c = document.createElement("canvas");
-    c.width = c.height = 24;
-    const x = c.getContext("2d", { willReadFrequently: true })!;
+    if (!phCtx) {
+      const c = document.createElement("canvas");
+      c.width = c.height = 24;
+      phCtx = c.getContext("2d", { willReadFrequently: true })!;
+    }
+    const x = phCtx;
+    x.clearRect(0, 0, 24, 24);
     x.drawImage(img, 0, 0, 24, 24);
     const d = x.getImageData(0, 0, 24, 24).data;
     let m = 0, m2 = 0;
@@ -71,12 +76,14 @@ function isPlaceholder(img: HTMLImageElement): boolean {
 }
 
 /** Mayor zoom (≤ zoomCap) con imagen real en el centro del bbox. */
+const probed = new Map<string, HTMLImageElement>();
 async function probeMaxZoom(bbox: BBox, zoomCap: number): Promise<number> {
   const lon = (bbox.minLon + bbox.maxLon) / 2;
   const lat = (bbox.minLat + bbox.maxLat) / 2;
   for (let z = zoomCap; z >= 15; z--) {
-    const img = await loadImage(tileUrl(z, Math.floor(lon2tile(lon, z)), Math.floor(lat2tile(lat, z))), 1);
-    if (img && !isPlaceholder(img)) return z;
+    const tx = Math.floor(lon2tile(lon, z)), ty = Math.floor(lat2tile(lat, z));
+    const img = await loadImage(tileUrl(z, tx, ty), 1);
+    if (img && !isPlaceholder(img)) { probed.set(`${z}/${tx}/${ty}`, img); return z; }
   }
   return 15;
 }
@@ -126,7 +133,7 @@ export async function buildSatelliteCanvas(
   const getTile = (zz: number, x: number, y: number) => {
     const k = `${zz}/${x}/${y}`;
     let p = parentCache.get(k);
-    if (!p) { p = loadImage(tileUrl(zz, x, y)); parentCache.set(k, p); }
+    if (!p) { const pre = probed.get(k); p = pre ? Promise.resolve(pre) : loadImage(tileUrl(zz, x, y)); parentCache.set(k, p); }
     return p;
   };
 
@@ -155,7 +162,8 @@ export async function buildSatelliteCanvas(
       await drawTile(tx, ty);
     }
   };
-  await Promise.all(Array.from({ length: 20 }, worker));
+  await Promise.all(Array.from({ length: 48 }, worker));
+  probed.clear();
   console.info(`[satellite] z${z}, ${jobs.length} teselas, ${W}×${H}px (nativo ${Math.round(nat.w)}×${Math.round(nat.h)})`);
   return canvas;
 }

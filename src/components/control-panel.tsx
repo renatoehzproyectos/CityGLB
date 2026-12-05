@@ -29,6 +29,8 @@ export function ControlPanel({ exportFn, dumpFn }: Props) {
   const stats = useStudio((s) => s.stats);
   const layers = useStudio((s) => s.layers);
   const satellite = useStudio((s) => s.satellite);
+  const streetView = useStudio((s) => s.streetView);
+  const setStreetView = useStudio((s) => s.setStreetView);
   const realistic = useStudio((s) => s.realistic);
   const setRealistic = useStudio((s) => s.setRealistic);
   const setRealisticMode = useStudio((s) => s.setRealisticMode);
@@ -292,6 +294,15 @@ export function ControlPanel({ exportFn, dumpFn }: Props) {
                 />
                 <p className="text-[10px] leading-snug text-subtle">
                   Esri World Imagery · no API key · remeshes the scene
+                </p>
+                <RowSwitch
+                  label="Fachadas reales (Google Street View)"
+                  checked={streetView}
+                  onCheckedChange={setStreetView}
+                />
+                <p className="text-[10px] leading-snug text-subtle">
+                  Toma el color de cada fachada de la foto de Street View más cercana (los 300 edificios más grandes sin
+                  color). De pago: ~7 USD por 1000 fotos; sin cobertura no se cobra. Requiere GOOGLESV_KEY en el servidor.
                 </p>
                 <div className="mt-2 flex flex-col gap-2 border-t border-border pt-3">
                   <RowSwitch
