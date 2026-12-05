@@ -1,38 +1,30 @@
 /**
- * Color real de fachadas desde Google Street View (Static API, clave GOOGLESV_KEY en el servidor).
- * Solo completa edificios sin color de fachada conocido. No se guarda ninguna imagen: se lee el color y se descarta.
+ * Fachadas reales desde Google Street View (Static API, clave GOOGLESV_KEY en el servidor), sin IA:
+ * hasta 3 fachadas por edificio → color por fachada, material, altura de planta, separación de ventanas
+ * y altura real cuando se ve la cornisa. No se guarda ninguna imagen: se lee y se descarta.
  */
 import { unproject, ringArea } from "../core/geo";
-import type { CityData } from "../core/types";
+import type { BuildingFeature, CityData } from "../core/types";
+import type { FacadeMaterial } from "../core/facade-material";
+import { analyzeFacade, type FacadeInfo } from "./facade-analysis";
 import { fetchFacadeShotsFn } from "./streetview";
 
-export type StreetViewResult = { applied: number; attempted: number; notConfigured?: boolean; warning?: string };
+export type StreetViewResult = {
+  applied: number;
+  photos: number;
+  materials: number;
+  heights: number;
+  attempted: number;
+  notConfigured?: boolean;
+  warning?: string;
+};
 
-const MAX_BUILDINGS = 300; // tope de coste (~2 USD por pasada)
-const BATCH = 12;
-const CONCURRENCY = 3;
+const MAX_PHOTOS = 6000; // freno de seguridad (≈42 USD); sube/baja a gusto
+const FACES_PER_BUILDING = 3;
+const MIN_EDGE = 6;
+const BATCH = 10;
+const CONCURRENCY = 4;
 const OFFSET_M = 18; // la cámara se busca a esta distancia frente a la fachada
-
-/** Mediana de color descartando cielo, vegetación, sombras y brillos (null si casi nada es fachada). */
-function colorFromCrop(rgba: Uint8ClampedArray, w: number, h: number, x0: number, y0: number, x1: number, y1: number): [number, number, number] | null {
-  const R: number[] = [], G: number[] = [], B: number[] = [];
-  let total = 0;
-  for (let y = Math.floor(y0); y < Math.ceil(y1); y++) {
-    for (let x = Math.floor(x0); x < Math.ceil(x1); x++) {
-      total++;
-      const i = (y * w + x) * 4;
-      const r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
-      const s = r + g + b, lum = s / 765;
-      if (lum < 0.1 || lum > 0.93) continue;
-      if (b > r + 14 && b > g && lum > 0.55) continue;
-      if ((2 * g - r - b) / s > 0.07) continue;
-      R.push(r); G.push(g); B.push(b);
-    }
-  }
-  if (!total || R.length / total < 0.3 || R.length < 12) return null;
-  const med = (a: number[]) => (a.sort((p, q) => p - q), a[a.length >> 1] / 255);
-  return [med(R), med(G), med(B)];
-}
 
 async function decode(b64: string): Promise<{ data: Uint8ClampedArray; w: number; h: number } | null> {
   try {
@@ -51,46 +43,55 @@ async function decode(b64: string): Promise<{ data: Uint8ClampedArray; w: number
   }
 }
 
-/** Punto frente a la fachada más larga (normal exterior) y el centro de esa fachada, en metros locales. */
-function facadeTarget(ring: [number, number][]): { cam: [number, number]; mid: [number, number] } | null {
+type Edge = { p: [number, number]; q: [number, number]; len: number; cam: [number, number]; mid: [number, number] };
+
+/** Las fachadas más largas de una huella, con el punto de cámara frente a cada una (normal exterior). */
+function facadeEdges(ring: [number, number][], max: number): Edge[] {
   let sa = 0;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) sa += ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1];
   const sgn = sa >= 0 ? 1 : -1;
-  let best: { len: number; cam: [number, number]; mid: [number, number] } | null = null;
+  const edges: Edge[] = [];
   for (let i = 0; i < ring.length - 1; i++) {
     const p = ring[i], q = ring[i + 1];
     const ex = q[0] - p[0], ez = q[1] - p[1], len = Math.hypot(ex, ez);
-    if (len < 6 || (best && len <= best.len)) continue;
+    if (len < MIN_EDGE) continue;
     const nx = (ez / len) * sgn, nz = (-ex / len) * sgn;
     const mid: [number, number] = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-    best = { len, mid, cam: [mid[0] + nx * OFFSET_M, mid[1] + nz * OFFSET_M] };
+    edges.push({ p, q, len, mid, cam: [mid[0] + nx * OFFSET_M, mid[1] + nz * OFFSET_M] });
   }
-  return best;
+  return edges.sort((a, b) => b.len - a.len).slice(0, max);
 }
+
+const med = (a: number[]) => (a.sort((x, y) => x - y), a[a.length >> 1]);
 
 export async function enrichFacadesWithStreetView(
   data: CityData,
   onProgress?: (done: number, total: number) => void,
 ): Promise<StreetViewResult> {
   const { lon: oLon, lat: oLat } = data.origin;
+  const r6 = (n: number) => Math.round(n * 1e6) / 1e6;
   const cand = data.buildings
     .map((b, i) => ({ b, i, a: ringArea(b.ring) }))
-    .filter((x) => !x.b.facade && x.a >= 40)
-    .sort((p, q) => q.a - p.a)
-    .slice(0, MAX_BUILDINGS);
+    .filter((x) => x.a >= 25)
+    .sort((p, q) => q.a - p.a);
 
-  const reqs = cand.flatMap(({ b, i }) => {
-    const t = facadeTarget(b.ring);
-    if (!t) return [];
-    const [lon, lat] = unproject(t.cam[0], t.cam[1], oLon, oLat);
-    const [tlon, tlat] = unproject(t.mid[0], t.mid[1], oLon, oLat);
-    const r = (n: number) => Math.round(n * 1e6) / 1e6;
-    return [{ id: i, lat: r(lat), lon: r(lon), tlat: r(tlat), tlon: r(tlon) }];
-  });
+  const edgesOf = new Map<number, Edge[]>();
+  const reqs: { id: number; lat: number; lon: number; tlat: number; tlon: number }[] = [];
+  outer: for (const { b, i } of cand) {
+    const es = facadeEdges(b.ring, FACES_PER_BUILDING);
+    edgesOf.set(i, es);
+    for (let k = 0; k < es.length; k++) {
+      if (reqs.length >= MAX_PHOTOS) break outer;
+      const [lon, lat] = unproject(es[k].cam[0], es[k].cam[1], oLon, oLat);
+      const [tlon, tlat] = unproject(es[k].mid[0], es[k].mid[1], oLon, oLat);
+      reqs.push({ id: i * 8 + k, lat: r6(lat), lon: r6(lon), tlat: r6(tlat), tlon: r6(tlon) });
+    }
+  }
 
+  const infos = new Map<number, { e: Edge; info: FacadeInfo }[]>();
+  const res: StreetViewResult = { applied: 0, photos: 0, materials: 0, heights: 0, attempted: reqs.length };
   const batches: (typeof reqs)[] = [];
   for (let i = 0; i < reqs.length; i += BATCH) batches.push(reqs.slice(i, i + BATCH));
-  const res: StreetViewResult = { applied: 0, attempted: reqs.length };
   let next = 0, done = 0, stop = false;
   const worker = async () => {
     while (!stop) {
@@ -107,13 +108,13 @@ export async function enrichFacadesWithStreetView(
         if (r.denied) { res.warning ??= r.denied; stop = true; return; }
         for (const s of r.shots) {
           const img = await decode(s.data);
-          const b = data.buildings[s.id];
-          if (!img || b.facade) continue;
-          // banda central de la foto: la cámara apunta al centro de la fachada
-          const c = colorFromCrop(img.data, img.w, img.h, img.w * 0.32, img.h * 0.3, img.w * 0.68, img.h * 0.66);
-          if (!c) continue;
-          b.facade = [Math.min(1, c[0] * 1.06), Math.min(1, c[1] * 1.06), Math.min(1, c[2] * 1.06)];
-          res.applied++;
+          if (!img) continue;
+          const b = Math.floor(s.id / 8), k = s.id % 8;
+          const e = edgesOf.get(b)?.[k];
+          if (!e) continue;
+          res.photos++;
+          const info = analyzeFacade({ ...img, dist: s.dist });
+          (infos.get(b) ?? infos.set(b, []).get(b)!).push({ e, info });
         }
       } catch (e) {
         res.warning ??= e instanceof Error ? e.message : String(e);
@@ -122,5 +123,31 @@ export async function enrichFacadesWithStreetView(
     }
   };
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, batches.length) }, worker));
+
+  for (const [bi, list] of infos) {
+    const b: BuildingFeature = data.buildings[bi];
+    const withColor = list.filter((x) => x.info.color);
+    if (withColor.length) {
+      const tone = (c: [number, number, number]): [number, number, number] => [Math.min(1, c[0] * 1.06), Math.min(1, c[1] * 1.06), Math.min(1, c[2] * 1.06)];
+      b.faces = withColor.map((x) => ({ p: x.e.p, q: x.e.q, color: tone(x.info.color!) }));
+      // color del edificio = media ponderada por longitud de fachada (lo que no se fotografió)
+      let sw = 0; const acc: [number, number, number] = [0, 0, 0];
+      for (const f of withColor) { const wgt = f.e.len; sw += wgt; for (let c = 0; c < 3; c++) acc[c] += f.info.color![c] * wgt; }
+      b.facade = tone([acc[0] / sw, acc[1] / sw, acc[2] / sw]);
+      res.applied++;
+    }
+    // material: el más votado (ponderado por longitud)
+    const votes = new Map<FacadeMaterial, number>();
+    for (const x of list) if (x.info.material) votes.set(x.info.material, (votes.get(x.info.material) ?? 0) + x.e.len);
+    const top = [...votes.entries()].sort((p, q) => q[1] - p[1])[0];
+    if (top) { b.material = top[0]; res.materials++; }
+    const fh = list.map((x) => x.info.floorH).filter((v): v is number => !!v);
+    const ws = list.map((x) => x.info.winSpacing).filter((v): v is number => !!v);
+    if (fh.length) b.floorH = med(fh);
+    if (ws.length) b.winSpacing = med(ws);
+    // altura real: solo si no era un dato y la cornisa se vio en al menos una foto
+    const hs = list.map((x) => x.info.height).filter((v): v is number => !!v);
+    if (hs.length && !b.heightKnown) { b.height = med(hs); b.heightKnown = true; res.heights++; }
+  }
   return res;
 }

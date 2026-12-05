@@ -301,8 +301,7 @@ export function ControlPanel({ exportFn, dumpFn }: Props) {
                   onCheckedChange={setStreetView}
                 />
                 <p className="text-[10px] leading-snug text-subtle">
-                  Toma el color de cada fachada de la foto de Street View más cercana (los 300 edificios más grandes sin
-                  color). De pago: ~7 USD por 1000 fotos; sin cobertura no se cobra. Requiere GOOGLESV_KEY en el servidor.
+                  Hasta 3 fotos por edificio: color por fachada, material, altura de planta, separación de ventanas y altura real (si se ve la cornisa). Análisis clásico, sin IA. De pago: ~7 USD por 1000 fotos (hasta 6000 por generación, ≈42 USD); sin cobertura no se cobra. Requiere GOOGLESV_KEY en el servidor.
                 </p>
                 <div className="mt-2 flex flex-col gap-2 border-t border-border pt-3">
                   <RowSwitch

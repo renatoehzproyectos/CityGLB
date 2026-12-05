@@ -289,6 +289,7 @@ export const useStudio = create<StudioState>((set, get) => ({
             enrichFacadesWithStreetView(data, (d, t) => set({ progressLabel: `Fachadas desde Street View ${d}/${t}…` })),
           );
           dlog.info(`Street View: ${JSON.stringify(res)}`);
+          if (res.photos > 0) toast.success(`Street View: ${res.photos} fotos · ${res.applied} fachadas, ${res.materials} materiales, ${res.heights} alturas`);
           if (res.notConfigured) toast.warning("Street View: falta GOOGLESV_KEY en el servidor. Se usan los colores estándar.");
           else if (res.warning && res.applied === 0) toast.warning(`Street View: ${res.warning}`);
         } catch (e) {

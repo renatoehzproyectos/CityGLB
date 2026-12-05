@@ -4,7 +4,7 @@ const IMG = "https://maps.googleapis.com/maps/api/streetview";
 
 export type ShotRequest = { id: number; lat: number; lon: number; tlat: number; tlon: number };
 export type ShotResult =
-  | { ok: true; shots: { id: number; data: string }[]; denied?: string }
+  | { ok: true; shots: { id: number; data: string; dist: number }[]; denied?: string }
   | { ok: false; reason: "not_configured" | "failed"; message: string };
 
 const key = () => process.env.GOOGLESV_KEY?.trim() || "";
@@ -55,20 +55,20 @@ export async function fetchFacadeShots(reqs: ShotRequest[]): Promise<ShotResult>
       const { dist, heading } = dirTo(m.location.lat, m.location.lng, r.tlat, r.tlon);
       if (dist < 5 || dist > 45) return null;
       const iu = new URL(IMG);
-      iu.searchParams.set("size", "256x160");
+      iu.searchParams.set("size", "400x250");
       iu.searchParams.set("pano", m.pano_id);
       iu.searchParams.set("heading", String(Math.round(heading)));
-      iu.searchParams.set("pitch", "8");
-      iu.searchParams.set("fov", "50");
+      iu.searchParams.set("pitch", "15");
+      iu.searchParams.set("fov", "70");
       iu.searchParams.set("source", "outdoor");
       iu.searchParams.set("return_error_code", "true");
       iu.searchParams.set("key", k);
       const res = await fetch(iu, { signal: AbortSignal.timeout(15_000) });
       if (!res.ok) return null;
-      return { id: r.id, data: Buffer.from(await res.arrayBuffer()).toString("base64") };
+      return { id: r.id, dist: Math.round(dist * 10) / 10, data: Buffer.from(await res.arrayBuffer()).toString("base64") };
     } catch {
       return null;
     }
   });
-  return { ok: true, shots: got.filter((x): x is { id: number; data: string } => x !== null), denied };
+  return { ok: true, shots: got.filter((x): x is { id: number; data: string; dist: number } => x !== null), denied };
 }

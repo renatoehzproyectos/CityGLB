@@ -66,6 +66,41 @@ export function paintGeometry(geo: THREE.BufferGeometry, color: [number, number,
   geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
 }
 
+/** Pinta cada muro con el color observado de su fachada (el más cercano, con la misma orientación). */
+function paintFaces(geo: THREE.BufferGeometry, faces: NonNullable<BuildingFeature["faces"]>): void {
+  const pos = geo.getAttribute("position"), nrm = geo.getAttribute("normal"), col = geo.getAttribute("color");
+  for (let i = 0; i < pos.count; i++) {
+    if (Math.abs(nrm.getY(i)) > 0.5) continue;
+    const x = pos.getX(i), z = pos.getZ(i);
+    let best = -1, bd = 0.6; // solo vértices pegados a una fachada fotografiada
+    for (let f = 0; f < faces.length; f++) {
+      const { p, q } = faces[f];
+      const ex = q[0] - p[0], ez = q[1] - p[1], l2 = ex * ex + ez * ez || 1;
+      const t = Math.max(0, Math.min(1, ((x - p[0]) * ex + (z - p[1]) * ez) / l2));
+      const d = Math.hypot(x - (p[0] + ex * t), z - (p[1] + ez * t));
+      const l = Math.sqrt(l2);
+      const align = Math.abs(nrm.getX(i) * (ez / l) - nrm.getZ(i) * (ex / l)); // la normal del muro ⟂ a la arista
+      if (d < bd && align > 0.7) { bd = d; best = f; }
+    }
+    if (best >= 0) col.setXYZ(i, ...faces[best].color);
+  }
+}
+
+/** Ajusta la rejilla de ventanas a la separación y altura de planta medidas (textura base: 4 col × 5 filas por tesela). */
+function scaleWallUV(geo: THREE.BufferGeometry, b: BuildingFeature): void {
+  if (b.material && !["concrete", "stucco", "glass"].includes(b.material)) return;
+  const uv = geo.getAttribute("uv"), nrm = geo.getAttribute("normal");
+  if (!uv || !nrm) return;
+  const tile = cfg.FACADE_METERS_PER_TILE;
+  const su = b.winSpacing ? Math.min(2, Math.max(0.5, tile / 4 / b.winSpacing)) : 1;
+  const sv = b.floorH ? Math.min(2, Math.max(0.5, tile / 5 / b.floorH)) : 1;
+  for (let i = 0; i < uv.count; i++) {
+    if (Math.abs(nrm.getY(i)) > 0.5) continue;
+    uv.setXY(i, uv.getX(i) * su, uv.getY(i) * sv);
+  }
+  uv.needsUpdate = true;
+}
+
 /** Stable 0..1 hash from a building footprint so the same building always
  * gets the same facade/roof variant (no flicker on rebuilds). */
 export function buildingHash(b: BuildingFeature): number {
@@ -318,6 +353,8 @@ export function buildingsGeometry(
     const baseY = grid ? footprintMinHeight(grid, b.ring) : 0;
     geo.translate(0, baseY, 0);
     paintGeometry(geo, buildingColor(b));
+    if (b.faces?.length) paintFaces(geo, b.faces);
+    if (b.floorH || b.winSpacing) scaleWallUV(geo, b);
     // AO barato: base de los muros más oscura (contacto con la calle) → volumen y profundidad.
     {
       const pos = geo.getAttribute("position");

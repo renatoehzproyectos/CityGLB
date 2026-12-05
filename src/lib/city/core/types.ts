@@ -20,6 +20,11 @@ export type BuildingFeature = {
   heightKnown?: boolean;
   /** Material de fachada; decide la textura. */
   material?: import("./facade-material").FacadeMaterial;
+  /** Color observado por fachada (Street View): segmento p→q de la huella y su color. */
+  faces?: { p: [number, number]; q: [number, number]; color: import("../buildings/roof-data").RGB }[];
+  /** Altura de planta (m) y separación entre ventanas (m) medidas en la foto de calle. */
+  floorH?: number;
+  winSpacing?: number;
 };
 
 /** Cuerpo de agua real (Overture base/water), en metros locales. rings[0] = exterior, el resto islas. */
