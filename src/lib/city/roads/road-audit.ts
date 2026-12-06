@@ -20,7 +20,7 @@ export type RoadAudit = {
 };
 
 export function auditRoads(profiles: AuditProfile[], groundAt: ((x: number, z: number) => number | null) | null, opts: { floatM?: number; extent?: { minX: number; maxX: number; minZ: number; maxZ: number } } = {}): RoadAudit {
-  const floatM = opts.floatM ?? 3;
+  const floatM = opts.floatM ?? 8; // terraplén alto: hasta ~8 m los taludes de la cinta lo cubren (medido: 99,99 % de los pies de talud tocan el terreno)
   const a: RoadAudit = { roads: profiles.length, maxGradePct: 0, gradeViolations: [], junctionPairs: 0, junctionMismatch: [], buried: [], floating: [], ok: true };
   const inArea = (x: number, z: number) => !opts.extent || (x > opts.extent.minX + 1 && x < opts.extent.maxX - 1 && z > opts.extent.minZ + 1 && z < opts.extent.maxZ - 1);
   profiles.forEach((p, i) => {

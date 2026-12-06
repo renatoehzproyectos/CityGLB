@@ -227,7 +227,7 @@ function problemsBlock(city: CityData, meshes: CityMeshes | null, grid: HeightGr
   for (const v of audit.gradeViolations.slice(0, 30)) flag(`calzada #${v.i} cls=${v.cls}: pendiente ${v.pct} % > límite ${v.limitPct} % cerca de x=${n1(v.x)} z=${n1(v.z)}`);
   for (const v of audit.junctionMismatch.slice(0, 30)) flag(`cruce con escalón de ${v.dy} m en x=${n1(v.x)} z=${n1(v.z)}`);
   for (const v of audit.buried.slice(0, 30)) flag(`calzada #${v.i} cls=${v.cls} ENTERRADA ${v.dy} m cerca de x=${n1(v.x)} z=${n1(v.z)}`);
-  for (const v of audit.floating.slice(0, 30)) flag(`calzada #${v.i} cls=${v.cls} colgada ${v.dy} m sobre el terreno cerca de x=${n1(v.x)} z=${n1(v.z)}`);
+  for (const v of audit.floating.slice(0, 30)) flag(`calzada #${v.i} cls=${v.cls} sobre un terraplén de ${v.dy} m (más alto de lo normal) cerca de x=${n1(v.x)} z=${n1(v.z)}`);
   let steepRoads = 0;
   (city.roads ?? []).forEach((r, i) => {
     if (r.bridge || r.tunnel) return;

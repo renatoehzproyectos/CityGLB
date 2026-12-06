@@ -17,7 +17,7 @@ import type { CityData } from "../core/types";
 import { medianFilter, solveRoadNetwork, type NetReport, type Tie } from "../roads/road-network";
 
 const TARGET_SPACING_M = 3; // para que una calle de 6 m ocupe varias celdas
-const MAX_DIM = 448; // tope de la malla densificada (≈200k vértices)
+const MAX_DIM = 800; // tope de la malla densificada (≈640k vértices): a 14 m por celda una calle de 6 m no cabe y las calzadas quedaban colgadas
 
 
 function lowerBound(a: Float32Array, v: number): number {
