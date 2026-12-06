@@ -299,7 +299,7 @@ export function buildRoadSurfaces(
     if (n < 2) return;
     const yy = (i: number) => pr.y[i] + bias;
     const B = bucketFor(spec);
-    const tone = 0.9 + hash01(pi * 3.7) * 0.2;
+    const tone = 0.96 + hash01(pi * 3.7) * 0.08; // variación mínima: calzadas pegadas no deben verse como parches de otro tono
     const baseCol = shade(spec.color, tone);
 
     // vértices de borde con inglete
@@ -376,7 +376,7 @@ export function buildRoadSurfaces(
     if (hull.length < 3) continue;
     const gx = hull.reduce((a, p) => a + p[0], 0) / hull.length, gz = hull.reduce((a, p) => a + p[1], 0) / hull.length;
     hull.sort((p, q) => Math.atan2(p[1] - gz, p[0] - gx) - Math.atan2(q[1] - gz, q[0] - gx));
-    const B2 = bucketFor(sp), col = shade(sp.color, 0.9 + hash01(top.pi * 3.7) * 0.2);
+    const B2 = bucketFor(sp), col = shade(sp.color, 0.96 + hash01(top.pi * 3.7) * 0.08);
     const o = B2.vert(gx, y, gz, col);
     for (const p of hull) B2.vert(p[0], y, p[1], col);
     for (let k = 0; k < hull.length; k++) B2.idx.push(o, o + 1 + ((k + 1) % hull.length), o + 1 + k);

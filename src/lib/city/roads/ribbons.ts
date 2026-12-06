@@ -78,7 +78,7 @@ export function buildRibbons(
     // del terreno (mismas UV), así que se ve como ladera y no como un muro. Cada fila: [borde, pie] × [izq, der].
     const eb = pos.length / 3;
     const ebN = groundAt ? n : 0;
-    const okSide: boolean[] = [];
+    const edgeP: [number, number][] = [], footP: [number, number][] = [];
     for (let i = 0; i < ebN; i++) {
       const a = pr.pts[Math.max(0, i - 1)], b = pr.pts[Math.min(n - 1, i + 1)];
       const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1;
@@ -93,15 +93,27 @@ export function buildRibbons(
         }
         const fx = ex + nx * sd * tEnd, fz = ez + nz * sd * tEnd;
         const fy = Math.min(y - tEnd * 0.67, groundAt!(fx, fz)) ;
-        okSide.push(!(opts.skipAt && (opts.skipAt(ex, ez, pIdx) || opts.skipAt(fx, fz, pIdx) || opts.skipAt((ex + fx) / 2, (ez + fz) / 2, pIdx))));
+        edgeP.push([ex, ez]); footP.push([fx, fz]);
         pos.push(ex, y - 0.02, ez, fx, Math.max(fy, y - tEnd * 0.67 - 0.5), fz);
         uv.push(U(ex), Vv(ez), U(fx), Vv(fz));
       }
     }
     for (let i = 0; i < ebN - 1; i++) {
       const a = eb + i * 4, c = a + 4; // [L borde, L pie, R borde, R pie]
-      if (okSide[i * 2] && okSide[(i + 1) * 2]) idx.push(a, a + 1, c, c, a + 1, c + 1);
-      if (okSide[i * 2 + 1] && okSide[(i + 1) * 2 + 1]) idx.push(a + 2, c + 2, a + 3, c + 2, c + 3, a + 3);
+      // el paño entre dos estaciones se descarta si CUALQUIER punto de su superficie cae sobre otra calzada
+      // (las estaciones están hasta decenas de metros separadas: una calle lateral cabe entre dos)
+      const covered = (s: number) => {
+        if (!opts.skipAt) return false;
+        const e0 = edgeP[i * 2 + s], e1 = edgeP[(i + 1) * 2 + s], f0 = footP[i * 2 + s], f1 = footP[(i + 1) * 2 + s];
+        for (let ti = 0; ti <= 8; ti++) {
+          const t = ti / 8, ex = e0[0] + (e1[0] - e0[0]) * t, ez = e0[1] + (e1[1] - e0[1]) * t;
+          const fx = f0[0] + (f1[0] - f0[0]) * t, fz = f0[1] + (f1[1] - f0[1]) * t;
+          for (const u of [0, 0.34, 0.67, 1]) if (opts.skipAt(ex + (fx - ex) * u, ez + (fz - ez) * u, pIdx)) return true;
+        }
+        return false;
+      };
+      if (!covered(0)) idx.push(a, a + 1, c, c, a + 1, c + 1);
+      if (!covered(1)) idx.push(a + 2, c + 2, a + 3, c + 2, c + 3, a + 3);
     }
     for (let i = 0; i < n - 1; i++) {
       const a = base + i * 2, b = a + 1, c = a + 2, d = a + 3;

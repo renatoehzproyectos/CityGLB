@@ -142,7 +142,7 @@ export function scanDefects(city: CityData, meshes: CityMeshes): Defect[] {
       let lo = Infinity, hi = -Infinity, mx = 0, mz = 0;
       for (const [x, z] of b.ring) { const g = ground(x, z); if (g < lo) lo = g; if (g > hi) hi = g; mx += x; mz += z; }
       const r = hi - lo;
-      if (r > 2.5) push({ type: "edificio-ladera", sev: r > 6 ? 3 : r > 4 ? 2 : 1, x: mx / b.ring.length, z: mz / b.ring.length, y: hi, detail: `edificio #${i}: desnivel de ${f2(r)} m bajo la huella` });
+      if (r > 4) push({ type: "edificio-ladera", sev: r > 10 ? 3 : r > 7 ? 2 : 1, x: mx / b.ring.length, z: mz / b.ring.length, y: hi, detail: `edificio #${i}: lado alto enterrado hasta ${f2(r)} m (la base se asienta en el punto más bajo)` });
     });
   }
 

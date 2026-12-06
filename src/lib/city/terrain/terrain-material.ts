@@ -37,7 +37,7 @@ float sbN(vec3 p){
   // Detalle de grano en espacio-mundo: la foto satelital se ve borrosa de cerca, esto devuelve textura.
   float dn = 0.6 * sbN(vSbP * 5.0) + 0.4 * sbN(vSbP * 17.0);
   diffuseColor.rgb *= 0.9 + 0.2 * dn;
-  float steep = smoothstep(0.90, 0.62, up);          // empieza hacia ~25°, completo hacia ~52°
+  float steep = smoothstep(0.94, 0.70, up);          // empieza hacia ~20°, completo hacia ~45° (la foto ya se estira desde ~30°)
   sbSteep = steep;
   if (steep > 0.001) {
     // Mezcla triplanar: ruido muestreado en los tres ejes para que no se estire en ninguna cara.
@@ -69,6 +69,6 @@ float sbN(vec3 p){
 totalEmissiveRadiance *= (1.0 - sbSteep * 0.97);`,
       );
   };
-  mat.customProgramCacheKey = () => "slope-blend-v2";
+  mat.customProgramCacheKey = () => "slope-blend-v3";
   mat.needsUpdate = true;
 }

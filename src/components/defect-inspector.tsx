@@ -70,6 +70,8 @@ export function DefectInspector({ getInspector }: Props) {
   const mark = () => {
     const d = getInspector()?.markCenter();
     if (!d) { toast.warning("La mira no apunta a ningún objeto."); return; }
+    const note = typeof window !== "undefined" ? window.prompt("¿Qué defecto ves aquí? (opcional, ej: «paño gris sobre el asfalto»)") : null;
+    if (note) d.detail = `NOTA: ${note} · ${d.detail}`;
     const m = manual.concat(d);
     setManual(m);
     const s = new Set(shown).add("manual");
