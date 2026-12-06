@@ -279,10 +279,9 @@ export const useStudio = create<StudioState>((set, get) => ({
       }
       // Agua/árboles (ya descargados en paralelo).
       set({ progress: 40, progressLabel: "Terreno, agua y vegetación…" });
-      await landP.then((land) => {
-        if (land) attachLandData(data, land);
-      });
-      if (get().streetView) {
+      // Street View (lo más lento) corre EN PARALELO con la descarga de agua/árboles/calles.
+      const svP = (async () => {
+        if (!get().streetView) return;
         set({ progress: 42, progressLabel: "Fachadas desde Street View…" });
         try {
           const res = await timedAsync("Street View: color de fachadas", () =>
@@ -296,7 +295,13 @@ export const useStudio = create<StudioState>((set, get) => ({
           console.warn("[generate] Street View falló", e);
           toast.warning("Street View falló; se usan los colores estándar.");
         }
-      }
+      })();
+      await Promise.all([
+        landP.then((land) => {
+          if (land) attachLandData(data, land);
+        }),
+        svP,
+      ]);
       dlog.info(
         `Datos listos: ${data.buildings.length} edificios, ${data.roads?.length ?? 0} vías ` +
           `(${data.roads?.filter((r) => r.bridge).length ?? 0} puente, ${data.roads?.filter((r) => r.tunnel).length ?? 0} túnel), ` +

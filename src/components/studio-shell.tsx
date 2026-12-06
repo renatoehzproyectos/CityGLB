@@ -53,6 +53,7 @@ export function StudioShell() {
                 boxSizeM={boxSizeM}
                 focusSerial={focusSerial}
                 onBbox={(b) => setBbox(b, "Custom area")}
+                active={!showModel}
               />
             </div>
             <div className={cn("absolute inset-0", showModel ? "visible" : "pointer-events-none invisible")}>
@@ -61,6 +62,7 @@ export function StudioShell() {
                 layers={layers}
                 satellite={satellite}
                 realistic={realistic}
+                active={showModel}
                 onReady={setReady}
                 onError={setMeshError}
                 onExportReady={(fn) => setExportFn(() => fn)}

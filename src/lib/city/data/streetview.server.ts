@@ -39,7 +39,7 @@ export async function fetchFacadeShots(reqs: ShotRequest[]): Promise<ShotResult>
   const k = key();
   if (!k) return { ok: false, reason: "not_configured", message: "GOOGLESV_KEY no está definida en el servidor." };
   let denied: string | undefined;
-  const got = await pool(reqs, 6, async (r) => {
+  const got = await pool(reqs, 10, async (r) => {
     try {
       const mu = new URL(META);
       mu.searchParams.set("location", `${r.lat},${r.lon}`);

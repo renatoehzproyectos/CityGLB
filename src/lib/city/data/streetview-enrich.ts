@@ -23,7 +23,7 @@ const MAX_PHOTOS = 6000; // freno de seguridad (≈42 USD); sube/baja a gusto
 const FACES_PER_BUILDING = 3;
 const MIN_EDGE = 6;
 const BATCH = 10;
-const CONCURRENCY = 4;
+const CONCURRENCY = 14; // lotes simultáneos (antes 4: ~165 s; el servidor ya paraleliza cada lote)
 const OFFSET_M = 18; // la cámara se busca a esta distancia frente a la fachada
 
 async function decode(b64: string): Promise<{ data: Uint8ClampedArray; w: number; h: number } | null> {

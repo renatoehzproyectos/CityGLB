@@ -33,6 +33,8 @@ type Props = {
   layers: Layers;
   satellite?: boolean;
   realistic?: RealisticOptions;
+  /** false = visor oculto: se pausa el render para no consumir GPU/CPU. */
+  active?: boolean;
   onReady: (stats: CityStats) => void;
   onError: (message: string) => void;
   onExportReady: (exportFn: (() => Promise<void>) | null) => void;
@@ -46,6 +48,7 @@ export function CityViewer({
   layers,
   satellite = false,
   realistic,
+  active = true,
   onReady,
   onError,
   onExportReady,
@@ -54,6 +57,12 @@ export function CityViewer({
 }: Props) {
   const realisticRef = useRef(realistic);
   realisticRef.current = realistic;
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const resumeRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (active) resumeRef.current?.();
+  }, [active]);
   const realisticKey = realistic ? JSON.stringify(realistic) : "";
   const setMeshProgress = useStudio((s) => s.setMeshProgress);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -408,6 +417,7 @@ export function CityViewer({
       let last = performance.now();
       const loop = () => {
         if (dead) return;
+        if (!activeRef.current) { raf = 0; return; } // oculto: bucle detenido
         raf = requestAnimationFrame(loop);
         timer.update();
         const now = performance.now();
@@ -440,6 +450,12 @@ export function CityViewer({
         renderer.render(scene, camera);
       };
       loop();
+      resumeRef.current = () => {
+        if (dead || raf) return;
+        last = performance.now();
+        onResize();
+        loop();
+      };
 
       if (dead) {
         cancelAnimationFrame(raf);
@@ -484,6 +500,7 @@ export function CityViewer({
         renderer.domElement.removeEventListener("pointerup", onPointerUp);
         window.removeEventListener("keydown", onKeyDown);
         window.removeEventListener("keyup", onKeyUp);
+        resumeRef.current = null;
         timeOfDayRef.current = null;
         gamePackRef.current = null;
         minimapRef.current = null;

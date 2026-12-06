@@ -10,17 +10,30 @@ type Props = {
   focusSerial: number;
   onBbox: (bbox: BBox) => void;
   className?: string;
+  /** false = mapa oculto (visor 3D abierto): no debe emitir cambios de bbox ni redimensionarse. */
+  active?: boolean;
 };
 
-export function MapPicker({ bbox, boxSizeM, focusSerial, onBbox, className }: Props) {
+export function MapPicker({ bbox, boxSizeM, focusSerial, onBbox, className, active = true }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LeafletMap | null>(null);
   const rectRef = useRef<Rectangle | null>(null);
   const onBboxRef = useRef(onBbox);
   const boxSizeRef = useRef(boxSizeM);
   const suppressMoveRef = useRef(false);
+  const activeRef = useRef(active);
+  activeRef.current = active;
   onBboxRef.current = onBbox;
   boxSizeRef.current = boxSizeM;
+
+  // Al volver al mapa tras girar el teléfono: reajustar tamaño sin emitir cambios de bbox.
+  useEffect(() => {
+    if (!active || !mapRef.current) return;
+    suppressMoveRef.current = true;
+    mapRef.current.invalidateSize({ animate: false });
+    const t = setTimeout(() => { suppressMoveRef.current = false; }, 400);
+    return () => clearTimeout(t);
+  }, [active]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -69,7 +82,7 @@ export function MapPicker({ bbox, boxSizeM, focusSerial, onBbox, className }: Pr
       mapRef.current = map;
 
       const syncFromMap = () => {
-        if (suppressMoveRef.current || !map) return;
+        if (suppressMoveRef.current || !map || !activeRef.current) return;
         const center = map.getCenter();
         const next = bboxFromCenter(center.lng, center.lat, boxSizeRef.current);
         onBboxRef.current(next);
@@ -78,7 +91,10 @@ export function MapPicker({ bbox, boxSizeM, focusSerial, onBbox, className }: Pr
       map.on("moveend", syncFromMap);
       map.on("zoomend", syncFromMap);
 
-      resize = new ResizeObserver(() => map?.invalidateSize());
+      resize = new ResizeObserver(() => {
+        // Oculto (visor 3D abierto): invalidateSize recentraría y dispararía moveend → cerraría el 3D.
+        if (activeRef.current) map?.invalidateSize();
+      });
       resize.observe(hostRef.current);
     })();
 
