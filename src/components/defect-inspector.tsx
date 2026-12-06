@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Bug, Crosshair, Copy, ChevronRight, X } from "lucide-react";
+import { Bug, Camera, Crosshair, Copy, ChevronRight, Shuffle, X } from "lucide-react";
 import { toast } from "sonner";
 import { DEFECT_INFO, defectReportLines, defectTotals, type Defect, type DefectType } from "@/lib/city/scene/defect-scan";
 import type { Inspector3D } from "@/lib/city/scene/inspector-3d";
@@ -17,6 +17,7 @@ export function DefectInspector({ getInspector }: Props) {
   const [shown, setShown] = useState<Set<DefectType>>(new Set());
   const [cursor, setCursor] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(false);
+  const [sheetIdx, setSheetIdx] = useState(0);
 
   const all = useMemo(() => defects.concat(manual), [defects, manual]);
   const totals = useMemo(() => {
@@ -80,6 +81,45 @@ export function DefectInspector({ getInspector }: Props) {
     toast.success(`Marcado #${m.length} en ${d.x.toFixed(0)}, ${d.z.toFixed(0)}`);
   };
 
+  const PER_SHEET = 5;
+  const download = (blob: Blob, name: string) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  };
+  const sheet = async (list: Defect[], title: string, file: string) => {
+    const ins = getInspector();
+    if (!ins || !list.length) { toast.warning("No hay nada que fotografiar."); return; }
+    setBusy(true);
+    toast("Fotografiando… no muevas el visor", { duration: 2500 });
+    try {
+      const b = await ins.captureSheet(list, title);
+      if (b) { download(b, file); toast.success(`Hoja lista (${list.length} lugares): súbela al chat`); }
+      else toast.error("No se pudo capturar (¿visor visible?).");
+    } finally { setBusy(false); }
+  };
+  /** defectos intercalados por tipo (uno de cada tipo por vuelta), los graves primero; mis marcas van primero */
+  const pool = useMemo(() => {
+    const groups = new Map<DefectType, Defect[]>();
+    for (const d of defects.filter((x) => x.sev >= 2)) (groups.get(d.type) ?? groups.set(d.type, []).get(d.type)!).push(d);
+    const lists = [...groups.values()].map((l) => l.sort((a, b) => b.sev - a.sev));
+    const out: Defect[] = [...manual];
+    for (let i = 0; lists.some((l) => i < l.length); i++) for (const l of lists) if (i < l.length) out.push(l[i]);
+    return out;
+  }, [defects, manual]);
+  const sheets = Math.max(1, Math.ceil(pool.length / PER_SHEET));
+  const takeSheet = () => {
+    const i = sheetIdx % sheets;
+    void sheet(pool.slice(i * PER_SHEET, (i + 1) * PER_SHEET), `CityGLB · hoja de defectos ${i + 1}/${sheets} (izq: a pie de calle · der: cenital · cruz amarilla = punto)`, `cityglb-hoja-${i + 1}.jpg`);
+    setSheetIdx(i + 1);
+  };
+  const takeSweep = () => {
+    const l = getInspector()?.randomRoadPoints(PER_SHEET) ?? [];
+    void sheet(l, "CityGLB · barrido aleatorio de calles (izq: a pie de calle · der: cenital)", `cityglb-barrido-${Date.now() % 100000}.jpg`);
+  };
+
   const copy = async () => {
     const ins = getInspector();
     const lines = ["CityGLB · INFORME DEL INSPECTOR DE DEFECTOS", ...defectReportLines(all, ins?.camera())];
@@ -135,6 +175,11 @@ export function DefectInspector({ getInspector }: Props) {
               <button type="button" onClick={mark} className="flex items-center justify-center gap-1 rounded-md border border-border px-2 py-1.5 hover:bg-surface-2"><Crosshair className="size-3" />Marcar</button>
               <button type="button" onClick={() => void copy()} className="flex items-center justify-center gap-1 rounded-md border border-border px-2 py-1.5 hover:bg-surface-2"><Copy className="size-3" />Informe</button>
             </div>
+            <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+              <button type="button" disabled={busy || !pool.length} onClick={takeSheet} className="flex items-center justify-center gap-1 rounded-md border border-primary/50 px-2 py-1.5 hover:bg-surface-2 disabled:opacity-40"><Camera className="size-3" />Hoja {((sheetIdx % sheets) + 1)}/{sheets}</button>
+              <button type="button" disabled={busy} onClick={takeSweep} className="flex items-center justify-center gap-1 rounded-md border border-border px-2 py-1.5 hover:bg-surface-2 disabled:opacity-40"><Shuffle className="size-3" />Barrido</button>
+            </div>
+            <p className="mt-2 text-[10px] text-subtle">«Hoja» descarga UNA imagen con fotos de los defectos (desde la calle y desde arriba). «Barrido» fotografía calles al azar. Sube la imagen al chat para que yo la vea.</p>
             <p className="mt-2 text-[10px] text-subtle">«Marcar» guarda lo que hay bajo la mira (objeto, calle y suelo). Pega el informe aquí para analizarlo.</p>
           </div>
         </>

@@ -359,7 +359,7 @@ export function CityViewer({
         spawnMarker,
       };
 
-      inspectorRef.current = createInspector3D(THREE, scene, camera, orbit, meshes, city);
+      inspectorRef.current = createInspector3D(THREE, scene, camera, orbit, meshes, city, renderer);
       const raycaster = new THREE.Raycaster();
       const pointer = new THREE.Vector2();
 
@@ -439,6 +439,7 @@ export function CityViewer({
           const pos = veh.getPosition();
           fwd.set(0, 0, 1).applyQuaternion(veh.group.quaternion);
           const ground = meshes.heightGrid ? sampleHeight(meshes.heightGrid, pos.x, -pos.z) : 0;
+          if (camera.near !== 0.5) { camera.near = 0.5; camera.updateProjectionMatrix(); }
           const inst = dt > 0 ? Math.hypot(pos.x - prev.x, pos.z - prev.z) / dt : 0;
           telemetryRef.current = {
             x: pos.x,
@@ -450,6 +451,10 @@ export function CityViewer({
           };
         } else {
           orbit.update();
+          // plano cercano adaptativo: lejos del suelo, near mayor = mucha más precisión de profundidad
+          // (acaba con el parpadeo/«z-fighting» de calzada, marcas y aceras pegadas)
+          const nn = Math.min(12, Math.max(0.5, camera.position.distanceTo(orbit.target) * 0.015));
+          if (Math.abs(nn - camera.near) > camera.near * 0.15) { camera.near = nn; camera.updateProjectionMatrix(); }
         }
         meshes.update?.(timer.getElapsed());
         renderer.render(scene, camera);

@@ -16,6 +16,7 @@ import type { RoadFeature } from "../core/types";
 import { buildRibbons, type RibbonResult } from "./ribbons";
 import { frames, miterScale, paintRoad, zebra, type QuadSink, type V3 } from "./road-marks";
 import { getRegion } from "../core/region";
+import { applyAsphaltDetail, applyMarkingWear } from "./asphalt-shader";
 import { CURB_H, asOneway, isCarriageway, pathStyle, rankBias, roadSpec, type RGB, type RoadSpec } from "./road-spec";
 
 type Extent = { minX: number; maxX: number; minZ: number; maxZ: number };
@@ -438,11 +439,15 @@ export function buildRoadSurfaces(
     new THREE.MeshStandardMaterial({ vertexColors: true, ...(map ? { map } : {}), roughness: rough, metalness: 0.02, ...extra });
   const poly = { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 };
   const add = (b: Bucket, name: string, mat: THREE.Material) => { if (!b.empty) group.add(b.mesh(name, mat)); };
-  add(smooth, "road_asphalt", std(texAsphalt(), 0.92, poly));
+  const asphaltMat = std(texAsphalt(), 0.92, poly);
+  applyAsphaltDetail(asphaltMat);
+  add(smooth, "road_asphalt", asphaltMat);
   add(paving, "road_paving", std(texPaving(), 0.88, poly));
   add(loose, "road_unpaved", std(texLoose(), 1, poly));
   add(walk, "road_sidewalks", std(texWalk(), 0.9, { side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
-  add(marks, "road_markings", std(null, 0.55, { polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+  const marksMat = std(null, 0.55, { polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  applyMarkingWear(marksMat);
+  add(marks, "road_markings", marksMat);
 
   // taludes: mismo código de siempre, pero solo la falda (la calzada ya está arriba)
   const skirts = buildRibbons(profiles, extent, terrainMat, groundAt, {

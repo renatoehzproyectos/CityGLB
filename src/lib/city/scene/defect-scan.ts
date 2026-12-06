@@ -16,6 +16,7 @@ export type DefectType =
   | "pendiente-excesiva"
   | "calzada-enterrada"
   | "calzada-separada"
+  | "puente-escalon"
   | "terreno-estirado"
   | "edificio-ladera"
   | "geometria-invalida"
@@ -37,6 +38,7 @@ export const DEFECT_INFO: Record<DefectType, { label: string; color: number; hin
   "pendiente-excesiva": { label: "Pendiente excesiva", color: 0xffcc00, hint: "Calzada más empinada que el límite de su clase" },
   "calzada-enterrada": { label: "Calzada enterrada", color: 0xaf52de, hint: "El terreno queda por encima del eje de la calzada" },
   "calzada-separada": { label: "Calzada separada del suelo", color: 0x5ac8fa, hint: "Calzada a más de 1,2 m del terreno (relleno o corte alto)" },
+  "puente-escalon": { label: "Puente con escalón/pendiente", color: 0xff6b00, hint: "Tablero con un tramo de más de 15 % de pendiente (escalón en un estribo o rampa irreal)" },
   "terreno-estirado": { label: "Terreno estirado", color: 0x34c759, hint: "Ladera de más de 50°: la foto satelital se estira" },
   "edificio-ladera": { label: "Edificio en ladera", color: 0xff2d92, hint: "Huella sobre un desnivel grande: puede quedar hundido/volando" },
   "geometria-invalida": { label: "Geometría inválida", color: 0xffffff, hint: "Vértices NaN/infinitos" },
@@ -95,6 +97,19 @@ export function scanDefects(city: CityData, meshes: CityMeshes): Defect[] {
     for (const v of au.junctionMismatch) push({ type: "cruce-escalon", sev: v.dy > 0.3 ? 3 : 2, x: v.x, z: v.z, y: ground(v.x, v.z), detail: `escalón de ${v.dy} m entre calles que se tocan` });
     for (const v of au.buried) push({ type: "calzada-enterrada", sev: v.dy > 0.3 ? 3 : 2, x: v.x, z: v.z, y: ground(v.x, v.z), detail: `${v.cls} #${v.i}: terreno ${v.dy} m sobre el eje` });
     for (const v of au.floating) push({ type: "calzada-separada", sev: v.dy > 6 ? 3 : v.dy > 3 ? 2 : 1, x: v.x, z: v.z, y: ground(v.x, v.z), detail: `${v.cls} #${v.i}: ${v.dy} m sobre el terreno` });
+  }
+
+  // ---------- puentes: tramos del tablero demasiado empinados (escalones en estribos, rampas irreales) ----------
+  const bprof = ((meshes.bridges as THREE.Group | undefined)?.children?.[0]?.userData?.profiles ?? []) as { idx: number; cls: string; P: [number, number][]; deck: number[] }[];
+  for (const b of bprof) {
+    let worst = 0, wi = -1;
+    for (let i = 0; i < b.P.length - 1; i++) {
+      const s = Math.hypot(b.P[i + 1][0] - b.P[i][0], b.P[i + 1][1] - b.P[i][1]);
+      if (s < 0.3) continue;
+      const g = Math.abs(b.deck[i + 1] - b.deck[i]) / s;
+      if (g > worst) { worst = g; wi = i; }
+    }
+    if (worst > 0.15) push({ type: "puente-escalon", sev: worst > 0.4 ? 3 : worst > 0.25 ? 2 : 1, x: b.P[wi][0], y: b.deck[wi], z: b.P[wi][1], detail: `puente #${b.idx} ${b.cls}: tramo de ${Math.round(worst * 100)}% (${Math.abs(b.deck[wi + 1] - b.deck[wi]).toFixed(1)} m de desnivel)` });
   }
 
   // ---------- taludes (faldones) que quedan encima de la calzada de otra calle ----------

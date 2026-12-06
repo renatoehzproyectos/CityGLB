@@ -174,10 +174,13 @@ export function buildBridges(bridges: Bridge[], groundAt: ((x: number, z: number
     for (let i = 1; i < n; i++) sd.push(sd[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
     const L = Math.max(sd[n - 1], 1);
     const base = sd.map((d) => y0 + (y1 - y0) * (d / L));
-    const need = br.inferred || total > 25 ? 4.5 : 3;
     const taperLen = Math.min(18, total * 0.3); // la holgura exigida crece desde 0 en los estribos
-    const grade = rail ? 0.03 : ped ? 0.12 : 0.07;
+    const grade = rail ? 0.03 : ped ? 0.12 : 0.10;
     const rate = Math.max(grade, (Math.abs(y1 - y0) / L) * 1.15); // desnivel máximo por metro
+    // Holgura sobre el terreno: solo la que la pendiente permite alcanzar en media luz. Exigir 3-4,5 m a un puente
+    // corto obligaba al tablero a saltar esa altura en los estribos (escalones de 2-4 m, tramos de 35-250 %).
+    const need0 = br.inferred || total > 25 ? 4.5 : 3;
+    const need = Math.min(need0, 0.8 * rate * (L / 2));
     const req = base.map((b, i) => {
       const d = Math.min(sd[i], L - sd[i]);
       return Math.max(b, ground[i] + need * Math.min(1, d / Math.max(taperLen, 1)));
