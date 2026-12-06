@@ -91,8 +91,9 @@ export function roadSpec(cls: string, sub: string | undefined, surfaceTag: strin
   }
 
   if (cls === "motorway") {
-    const laneW = 3.5;
-    const lanes = Math.max(2, Math.min(5, Math.round((width - 2.4) / laneW)));
+    const lanes = Math.max(2, Math.min(5, Math.round((width - 2.4) / 3.5)));
+    // calzada angosta (p. ej. rampa de 6,5 m): los carriles se ajustan al ancho real y nunca se salen de la cinta
+    const laneW = Math.min(3.5, width / lanes);
     return { ...base, lanes, laneW, oneway: true, shoulder: Math.max(0, (width - lanes * laneW) / 2), edgeLines: true, laneLines: lanes > 1, marked: surface === "asphalt" || surface === "concrete" };
   }
   if (cls === "trunk" || cls === "primary" || cls === "secondary" || cls === "tertiary") {
