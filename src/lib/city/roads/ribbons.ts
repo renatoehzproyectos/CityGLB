@@ -32,6 +32,8 @@ export function buildRibbons(
     skirtsOnly?: boolean;
     /** semiancho extra y desfase vertical del borde donde nace el talud (aceras, jerarquía) */
     extra?: (pr: RoadProfile, i: number) => { half: number; lift: number };
+    /** true = ese punto cae sobre otra calzada: el talud no se dibuja ahí (evita paños grises sobre el asfalto) */
+    skipAt?: (x: number, z: number, profileIndex: number) => boolean;
   } = {},
 ): RibbonResult | null {
   if (!profiles.length) return null;
@@ -76,6 +78,7 @@ export function buildRibbons(
     // del terreno (mismas UV), así que se ve como ladera y no como un muro. Cada fila: [borde, pie] × [izq, der].
     const eb = pos.length / 3;
     const ebN = groundAt ? n : 0;
+    const okSide: boolean[] = [];
     for (let i = 0; i < ebN; i++) {
       const a = pr.pts[Math.max(0, i - 1)], b = pr.pts[Math.min(n - 1, i + 1)];
       const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1;
@@ -90,14 +93,15 @@ export function buildRibbons(
         }
         const fx = ex + nx * sd * tEnd, fz = ez + nz * sd * tEnd;
         const fy = Math.min(y - tEnd * 0.67, groundAt!(fx, fz)) ;
+        okSide.push(!(opts.skipAt && (opts.skipAt(ex, ez, pIdx) || opts.skipAt(fx, fz, pIdx) || opts.skipAt((ex + fx) / 2, (ez + fz) / 2, pIdx))));
         pos.push(ex, y - 0.02, ez, fx, Math.max(fy, y - tEnd * 0.67 - 0.5), fz);
         uv.push(U(ex), Vv(ez), U(fx), Vv(fz));
       }
     }
     for (let i = 0; i < ebN - 1; i++) {
       const a = eb + i * 4, c = a + 4; // [L borde, L pie, R borde, R pie]
-      idx.push(a, a + 1, c, c, a + 1, c + 1);
-      idx.push(a + 2, c + 2, a + 3, c + 2, c + 3, a + 3);
+      if (okSide[i * 2] && okSide[(i + 1) * 2]) idx.push(a, a + 1, c, c, a + 1, c + 1);
+      if (okSide[i * 2 + 1] && okSide[(i + 1) * 2 + 1]) idx.push(a + 2, c + 2, a + 3, c + 2, c + 3, a + 3);
     }
     for (let i = 0; i < n - 1; i++) {
       const a = base + i * 2, b = a + 1, c = a + 2, d = a + 3;

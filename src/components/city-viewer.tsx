@@ -13,6 +13,9 @@ import {
 } from "@/lib/city/game/vehicle";
 import { VehicleHud } from "@/components/vehicle-hud";
 import { GameHud, type Telemetry } from "@/components/game-hud";
+import { DefectInspector } from "@/components/defect-inspector";
+import { createInspector3D, type Inspector3D } from "@/lib/city/scene/inspector-3d";
+import { defectReportLines } from "@/lib/city/scene/defect-scan";
 import { createMinimap, type Minimap } from "@/lib/city/game/minimap";
 import { sampleHeight } from "@/lib/city/terrain/elevation";
 import { cn } from "@/lib/utils";
@@ -60,6 +63,7 @@ export function CityViewer({
   const activeRef = useRef(active);
   activeRef.current = active;
   const resumeRef = useRef<(() => void) | null>(null);
+  const inspectorRef = useRef<Inspector3D | null>(null);
   useEffect(() => {
     if (active) resumeRef.current?.();
   }, [active]);
@@ -355,6 +359,7 @@ export function CityViewer({
         spawnMarker,
       };
 
+      inspectorRef.current = createInspector3D(THREE, scene, camera, orbit, meshes, city);
       const raycaster = new THREE.Raycaster();
       const pointer = new THREE.Vector2();
 
@@ -489,6 +494,10 @@ export function CityViewer({
           "modo realista": st.realistic,
           "tamaño de caja (m)": st.boxSizeM,
         });
+        try {
+          const ins = inspectorRef.current;
+          if (ins) lines.push("", "==== DEFECTOS (inspector automático) ====", ...defectReportLines(ins.scan(), ins.camera()));
+        } catch (e) { lines.push("", `==== DEFECTOS: el inspector falló: ${e instanceof Error ? e.message : e} ====`); }
         return downloadDump(lines, cityDumpFilename(city.placeName));
       });
 
@@ -501,6 +510,8 @@ export function CityViewer({
         window.removeEventListener("keydown", onKeyDown);
         window.removeEventListener("keyup", onKeyUp);
         resumeRef.current = null;
+        inspectorRef.current?.dispose();
+        inspectorRef.current = null;
         timeOfDayRef.current = null;
         gamePackRef.current = null;
         minimapRef.current = null;
@@ -544,6 +555,7 @@ export function CityViewer({
       onContextMenu={(e) => e.preventDefault()}
     >
       <div ref={hostRef} className="absolute inset-0" />
+      <DefectInspector getInspector={() => inspectorRef.current} />
       <VehicleHud mode={playMode} phase={phase} onMode={handleMode} onInput={handleInput} />
       <GameHud
         mode={playMode}

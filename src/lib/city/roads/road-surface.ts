@@ -356,7 +356,30 @@ export function buildRoadSurfaces(
     const ys = c.ends.map((e) => (e.start ? profiles[e.pi].y[0] : profiles[e.pi].y[profiles[e.pi].y.length - 1]));
     if (Math.max(...ys) - Math.min(...ys) > 1.5) continue;
     const sp = specs[top.pi], y = ys.reduce((a, b) => a + b, 0) / ys.length + biasOf(top.pi) + 0.003;
-    bucketFor(sp).fan(c.x, y, c.z, clusterR(c), shade(sp.color, 0.9 + hash01(top.pi * 3.7) * 0.2));
+    // huella exacta del cruce: casco convexo de las esquinas de cada calle que llega (no un círculo que se sale de las calles)
+    const pts: [number, number][] = [];
+    for (const e of c.ends) {
+      const pr = profiles[e.pi], m = pr.pts.length;
+      const p0 = e.start ? pr.pts[0] : pr.pts[m - 1], p1 = e.start ? pr.pts[Math.min(1, m - 1)] : pr.pts[Math.max(0, m - 2)];
+      const dx = p1[0] - p0[0], dz = p1[1] - p0[1], l = Math.hypot(dx, dz) || 1, h = halfOf(e.pi);
+      const nx = -dz / l, nz = dx / l;
+      pts.push([p0[0] + nx * h, p0[1] + nz * h], [p0[0] - nx * h, p0[1] - nz * h]);
+    }
+    const hull = (() => {
+      const P = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      const cr = (o: number[], a: number[], b: number[]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+      const lo: [number, number][] = [], up: [number, number][] = [];
+      for (const p of P) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+      for (let i = P.length - 1; i >= 0; i--) { const p = P[i]; while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p); }
+      return lo.slice(0, -1).concat(up.slice(0, -1));
+    })();
+    if (hull.length < 3) continue;
+    const gx = hull.reduce((a, p) => a + p[0], 0) / hull.length, gz = hull.reduce((a, p) => a + p[1], 0) / hull.length;
+    hull.sort((p, q) => Math.atan2(p[1] - gz, p[0] - gx) - Math.atan2(q[1] - gz, q[0] - gx));
+    const B2 = bucketFor(sp), col = shade(sp.color, 0.9 + hash01(top.pi * 3.7) * 0.2);
+    const o = B2.vert(gx, y, gz, col);
+    for (const p of hull) B2.vert(p[0], y, p[1], col);
+    for (let k = 0; k < hull.length; k++) B2.idx.push(o, o + 1 + ((k + 1) % hull.length), o + 1 + k);
   }
   const anchors: { x: number; z: number; y: number }[] = [];
   profiles.forEach((pr, pi) => {
@@ -424,6 +447,7 @@ export function buildRoadSurfaces(
   // taludes: mismo código de siempre, pero solo la falda (la calzada ya está arriba)
   const skirts = buildRibbons(profiles, extent, terrainMat, groundAt, {
     skirtsOnly: true,
+    skipAt: (x, z, pi) => insideRoad(x, z, 0.5, pi),
     extra: (_pr, pi) => {
       const s = specs[pi];
       return { half: s.sidewalk > 0 ? s.sidewalk : 0.15, lift: biasOf(pi) + (s.sidewalk > 0 ? CURB_H : 0) };

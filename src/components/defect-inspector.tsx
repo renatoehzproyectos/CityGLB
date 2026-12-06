@@ -1,0 +1,142 @@
+import { useMemo, useState } from "react";
+import { Bug, Crosshair, Copy, ChevronRight, X } from "lucide-react";
+import { toast } from "sonner";
+import { DEFECT_INFO, defectReportLines, defectTotals, type Defect, type DefectType } from "@/lib/city/scene/defect-scan";
+import type { Inspector3D } from "@/lib/city/scene/inspector-3d";
+import { cn } from "@/lib/utils";
+
+type Props = { getInspector: () => Inspector3D | null };
+
+const hex = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
+
+/** Panel del inspector: escanea, muestra balizas por tipo, salta de defecto en defecto y marca a mano con la mira. */
+export function DefectInspector({ getInspector }: Props) {
+  const [open, setOpen] = useState(false);
+  const [defects, setDefects] = useState<Defect[]>([]);
+  const [manual, setManual] = useState<Defect[]>([]);
+  const [shown, setShown] = useState<Set<DefectType>>(new Set());
+  const [cursor, setCursor] = useState<Record<string, number>>({});
+  const [busy, setBusy] = useState(false);
+
+  const all = useMemo(() => defects.concat(manual), [defects, manual]);
+  const totals = useMemo(() => {
+    const t = { ...defectTotals(defects) };
+    if (manual.length) t.manual = manual.length;
+    return t;
+  }, [defects, manual]);
+
+  const refresh = (types: Set<DefectType>, list = all) => getInspector()?.show(list.filter((d) => types.has(d.type)));
+
+  const run = () => {
+    const ins = getInspector();
+    if (!ins) return;
+    setBusy(true);
+    setTimeout(() => {
+      const d = ins.scan();
+      setDefects(d);
+      const types = new Set<DefectType>(d.filter((x) => x.sev >= 2).map((x) => x.type));
+      for (const m of manual) types.add(m.type);
+      setShown(types);
+      refresh(types, d.concat(manual));
+      setBusy(false);
+      toast.success(`Inspector: ${Object.values(defectTotals(d)).reduce((a, b) => a + (b ?? 0), 0)} defectos`);
+    }, 30);
+  };
+
+  const toggleOpen = () => {
+    const next = !open;
+    setOpen(next);
+    if (next && !defects.length) run();
+    if (!next) getInspector()?.show([]);
+    else refresh(shown);
+  };
+
+  const toggleType = (t: DefectType) => {
+    const s = new Set(shown);
+    if (s.has(t)) s.delete(t); else s.add(t);
+    setShown(s);
+    refresh(s);
+  };
+
+  const next = (t: DefectType) => {
+    const list = all.filter((d) => d.type === t);
+    if (!list.length) return;
+    const i = ((cursor[t] ?? -1) + 1) % list.length;
+    setCursor({ ...cursor, [t]: i });
+    getInspector()?.flyTo(list[i]);
+    toast(`${DEFECT_INFO[t].label} ${i + 1}/${list.length}: ${list[i].detail}`, { duration: 3500 });
+  };
+
+  const mark = () => {
+    const d = getInspector()?.markCenter();
+    if (!d) { toast.warning("La mira no apunta a ningún objeto."); return; }
+    const m = manual.concat(d);
+    setManual(m);
+    const s = new Set(shown).add("manual");
+    setShown(s);
+    getInspector()?.show(defects.concat(m).filter((x) => s.has(x.type)));
+    toast.success(`Marcado #${m.length} en ${d.x.toFixed(0)}, ${d.z.toFixed(0)}`);
+  };
+
+  const copy = async () => {
+    const ins = getInspector();
+    const lines = ["CityGLB · INFORME DEL INSPECTOR DE DEFECTOS", ...defectReportLines(all, ins?.camera())];
+    const text = lines.join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success(`Informe copiado (${all.length} defectos)`);
+    } catch {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+      a.download = "cityglb-defectos.txt";
+      a.click();
+    }
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={toggleOpen}
+        className="pointer-events-auto absolute bottom-3 left-3 z-20 flex items-center gap-1.5 rounded-full border border-border bg-surface/90 px-3 py-1.5 text-xs text-fg shadow-lg backdrop-blur"
+      >
+        <Bug className="size-3.5" /> Inspector
+      </button>
+      {open && (
+        <>
+          <div className="pointer-events-none absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 text-white/80 mix-blend-difference">
+            <Crosshair className="size-7" strokeWidth={1.2} />
+          </div>
+          <div className="pointer-events-auto absolute bottom-12 left-3 z-20 max-h-[60%] w-[min(92%,330px)] overflow-y-auto rounded-xl border border-border bg-surface/95 p-3 text-xs shadow-2xl backdrop-blur">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="font-display text-sm">Inspector de defectos</span>
+              <button type="button" onClick={toggleOpen} aria-label="Cerrar"><X className="size-4 text-muted" /></button>
+            </div>
+            <p className="mb-2 text-[11px] text-subtle">Toca un tipo para saltar al siguiente. El interruptor muestra/oculta sus balizas.</p>
+            <div className="space-y-1">
+              {(Object.keys(DEFECT_INFO) as DefectType[]).filter((t) => totals[t]).map((t) => (
+                <div key={t} className="flex items-center gap-2">
+                  <button type="button" onClick={() => toggleType(t)} aria-label="mostrar balizas"
+                    className={cn("size-4 shrink-0 rounded-full border", shown.has(t) ? "" : "opacity-30")}
+                    style={{ background: hex(DEFECT_INFO[t].color), borderColor: hex(DEFECT_INFO[t].color) }} />
+                  <button type="button" onClick={() => next(t)} className="flex min-w-0 flex-1 items-center justify-between rounded-md px-2 py-1 text-left hover:bg-surface-2" title={DEFECT_INFO[t].hint}>
+                    <span className="truncate">{DEFECT_INFO[t].label}</span>
+                    <span className="flex items-center gap-1 font-mono text-muted">{totals[t]}<ChevronRight className="size-3" /></span>
+                  </button>
+                </div>
+              ))}
+              {!all.length && !busy && <p className="text-muted">Sin defectos detectados.</p>}
+              {busy && <p className="text-muted">Escaneando…</p>}
+            </div>
+            <div className="mt-3 grid grid-cols-3 gap-1.5">
+              <button type="button" onClick={run} className="rounded-md border border-border px-2 py-1.5 hover:bg-surface-2">Reescanear</button>
+              <button type="button" onClick={mark} className="flex items-center justify-center gap-1 rounded-md border border-border px-2 py-1.5 hover:bg-surface-2"><Crosshair className="size-3" />Marcar</button>
+              <button type="button" onClick={() => void copy()} className="flex items-center justify-center gap-1 rounded-md border border-border px-2 py-1.5 hover:bg-surface-2"><Copy className="size-3" />Informe</button>
+            </div>
+            <p className="mt-2 text-[10px] text-subtle">«Marcar» guarda lo que hay bajo la mira (objeto, calle y suelo). Pega el informe aquí para analizarlo.</p>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
