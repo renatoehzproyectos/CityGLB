@@ -9,6 +9,7 @@
  *   HeightGrid: zs[j] es NORTE (positivo al norte). Para consultar el suelo en un punto [x, z] de
  *   feature se usa  sampleHeight(grid, x, -z).
  */
+import { auditRoads } from "../roads/road-audit";
 import * as THREE from "three";
 import { cfg } from "../core/config";
 import type { CityData } from "../core/types";
@@ -219,13 +220,14 @@ function problemsBlock(city: CityData, meshes: CityMeshes | null, grid: HeightGr
     if (why.length) flag(`túnel #${i} tipo=${t.kind}: ${why.join(" | ")}`);
   });
 
-  // ---- vías y calzadas niveladas
+  // ---- vías y calzadas niveladas (auditoría de invariantes: pendiente, cruces, enterradas, colgadas)
   const prof = dbg?.roadProfiles ?? [];
-  prof.forEach((p, i) => {
-    let gap = 0, at = 0;
-    p.pts.forEach(([x, z], k) => { const g = groundAt(grid, x, z); if (g != null && Math.abs(p.y[k] - g) > gap) { gap = Math.abs(p.y[k] - g); at = k; } });
-    if (gap > 6 && p.pts.length) flag(`calzada nivelada #${i} cls=${p.cls}: se aparta ${n1(gap)} m del suelo cerca de x=${n1(p.pts[at][0])} z=${n1(p.pts[at][1])}`);
-  });
+  const audit = auditRoads(prof, (x, z) => groundAt(grid, x, z), { extent: city.extent });
+  L.push(`[CALZADAS] ${audit.roads} perfiles · pendiente máx ${audit.maxGradePct} % · ${audit.junctionPairs} cruces comprobados`);
+  for (const v of audit.gradeViolations.slice(0, 30)) flag(`calzada #${v.i} cls=${v.cls}: pendiente ${v.pct} % > límite ${v.limitPct} % cerca de x=${n1(v.x)} z=${n1(v.z)}`);
+  for (const v of audit.junctionMismatch.slice(0, 30)) flag(`cruce con escalón de ${v.dy} m en x=${n1(v.x)} z=${n1(v.z)}`);
+  for (const v of audit.buried.slice(0, 30)) flag(`calzada #${v.i} cls=${v.cls} ENTERRADA ${v.dy} m cerca de x=${n1(v.x)} z=${n1(v.z)}`);
+  for (const v of audit.floating.slice(0, 30)) flag(`calzada #${v.i} cls=${v.cls} colgada ${v.dy} m sobre el terreno cerca de x=${n1(v.x)} z=${n1(v.z)}`);
   let steepRoads = 0;
   (city.roads ?? []).forEach((r, i) => {
     if (r.bridge || r.tunnel) return;

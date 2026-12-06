@@ -25,6 +25,7 @@ import { createRoofSampler } from "../buildings/roofs";
 import { createStyleMaterial, parseStyleKey } from "../buildings/facade-styles";
 import { getRegion, setActiveRegion } from "../core/region";
 import { buildStreetProps } from "../props/street-props";
+import { auditRoads } from "../roads/road-audit";
 
 export type { CityMeshes, SceneDebug, BuildSceneOptions, RealisticOptions } from "./scene-types";
 
@@ -137,6 +138,11 @@ export async function buildCityMeshes(
   }
 
   const grid = gridW;
+  if (grid && roadProfiles.length) {
+    const au = auditRoads(roadProfiles, (x, z) => heightAtFeature(grid, x, z), { extent: data.extent });
+    const msg = `Calzadas: ${au.roads} perfiles · pendiente máx ${au.maxGradePct} % · cruces ${au.junctionPairs} (${au.junctionMismatch.length} con escalón) · enterradas ${au.buried.length} · colgadas ${au.floating.length}`;
+    if (au.ok) dlog.info(msg); else dlog.warn(msg);
+  }
   const terrainGeo = grid
     ? terrainGeometryFromGrid(grid, data.extent)
     : flatTerrainGeometry(data);

@@ -11,6 +11,9 @@ import { buildBridges, collectBridges } from "../roads/bridges";
 import { buildTunnels, planTunnels } from "../roads/tunnels";
 import { buildRoadIndex, pushOffRoads, roadWidth } from "../roads/roads";
 import type { CityData } from "../core/types";
+import { buildRoadSurfaces } from "../roads/road-surface";
+import { auditRoads } from "../roads/road-audit";
+import { heightAtFeature } from "../terrain/terrain-geometry";
 
 type Result = { scene: string; name: string; ok: boolean; detail: string };
 const results: Result[] = [];
@@ -160,6 +163,47 @@ scene = "Cruce de calles y árboles en la orilla";
     if (n && n.dist < n.half - 0.01) onRoad++;
   }
   check("ningún árbol queda sobre una calle", onRoad === 0, `${moved} movidos, ${dropped} descartados de ${N}; ${onRoad} encima`);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+scene = "Red de calles en ladera de 30° (tipo Valparaíso)";
+{
+  const size = 900;
+  const grid = makeGrid(size, 12, (x, z) => 0.3 * z + 0.12 * x + 14 * Math.sin(x * 0.02) + 9 * Math.cos(z * 0.027));
+  // trama irregular: 5 calles E-O y 5 N-S que se cruzan, más una arteria diagonal y una avenida con pendiente fuerte
+  const roads: CityData["roads"] = [];
+  for (let k = 0; k < 5; k++) {
+    const o = -300 + k * 150;
+    roads.push(road("residential", [[-380, o], [-190, o + 12], [0, o - 10], [190, o + 8], [380, o]]));
+    roads.push(road("residential", [[o, -380], [o + 10, -190], [o - 8, 0], [o + 6, 190], [o, 380]]));
+  }
+  roads.push(road("tertiary", [[-380, -380], [0, 0], [380, 380]]));
+  roads.push(road("secondary", [[-380, 300], [-100, 120], [100, 150], [380, -100]]));
+  const d = city(size, roads);
+  const t0 = Date.now();
+  const { grid: g, profiles, stats } = flattenTerrain(grid, d);
+  const ms = Date.now() - t0;
+  const au = auditRoads(profiles, (x, z) => heightAtFeature(g, x, z), { extent: d.extent, floatM: 8 });
+  check("pendiente ≤ límite de cada clase", au.gradeViolations.length === 0, `máx ${au.maxGradePct} %, ${au.gradeViolations.length} infracciones`);
+  check("cruces sin escalón (misma cota)", au.junctionMismatch.length === 0, `${au.junctionPairs} cruces, ${au.junctionMismatch.length} con escalón`);
+  check("ninguna calzada enterrada", au.buried.length === 0, `${au.buried.length} enterradas`);
+  check("ninguna calzada colgada > 8 m", au.floating.length === 0, `${au.floating.length} colgadas`);
+  const mat = new THREE.MeshStandardMaterial();
+  const rb = buildRoadSurfaces(profiles, d.roads!, d.extent, mat, (x, z) => heightAtFeature(g, x, z));
+  let n = 0, buried = 0, bad = 0;
+  rb?.group.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || m.name !== "road_asphalt") return;
+    const p = m.geometry.getAttribute("position");
+    for (let i = 0; i < p.count; i++) {
+      const y = p.getY(i), gr = heightAtFeature(g, p.getX(i), p.getZ(i));
+      n++;
+      if (!Number.isFinite(y)) bad++;
+      if (y - gr < -0.02) buried++;
+    }
+  });
+  check("asfalto nunca bajo el terreno (vértices de la malla)", buried === 0 && bad === 0, `${buried}/${n} bajo el terreno, ${bad} no finitos`);
+  check("tiempo de aplanado", ms < 15000, `${ms} ms · ${stats.network?.vars ?? 0} incógnitas · ${stats.network?.iterations ?? 0} iteraciones`);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
