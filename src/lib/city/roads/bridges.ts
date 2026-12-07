@@ -147,8 +147,21 @@ export function buildBridges(bridges: Bridge[], groundAt: ((x: number, z: number
   let built = 0;
   const profiles: BridgeProfile[] = [];
   let bIdx = -1;
-  type Prep = { br: Bridge; idx: number; P: Ring; n: number; rail: boolean; ped: boolean; half: number; ground: number[]; total: number; deck: number[] };
+  type Prep = { br: Bridge; idx: number; P: Ring; n: number; rail: boolean; ped: boolean; half: number; ground: number[]; total: number; deck: number[]; rate: number };
   const prep: Prep[] = [];
+  // Extremos SIN calle ni túnel que los continúe a < 6 m (calle ausente en los datos): el tablero acabaría en el aire con un
+  // bloque de hormigón a 2-4 m del suelo. Se bajan a rampa hasta el terreno. Y los extremos que coinciden con otro puente
+  // (tramos consecutivos del mismo viaducto) comparten cota para no dejar un escalón entre ellos.
+  const hasExt = (p: [number, number]) => anchors.some((a) => Math.hypot(a.x - p[0], a.z - p[1]) < 6);
+  const endPts = bridges.flatMap((br) => [br.pts[0], br.pts[br.pts.length - 1]] as [number, number][]);
+  const clusterAnchors: { x: number; z: number; y: number }[] = [];
+  for (const p of endPts) {
+    if (hasExt(p)) continue;
+    let y = g0(p[0], p[1]) + 0.1;
+    for (const q of endPts) if (Math.hypot(q[0] - p[0], q[1] - p[1]) < 2.5) y = Math.max(y, g0(q[0], q[1]) + 0.1);
+    clusterAnchors.push({ x: p[0], z: p[1], y });
+  }
+  const allAnchors = anchors.concat(clusterAnchors);
   for (const br of bridges) {
     bIdx++;
     const P = resample(br.pts, STEP);
@@ -164,7 +177,7 @@ export function buildBridges(bridges: Bridge[], groundAt: ((x: number, z: number
     // limitada (envolvente superior con conos de pendiente): sin saltos en los estribos ni tablones.
     const anchorAt = (p: [number, number], dflt: number) => {
       let best = dflt, bd = 6; // ancla a menos de 6 m del extremo
-      for (const a of anchors) { const d = Math.hypot(a.x - p[0], a.z - p[1]); if (d < bd) { bd = d; best = a.y; } }
+      for (const a of allAnchors) { const d = Math.hypot(a.x - p[0], a.z - p[1]); if (d < bd) { bd = d; best = a.y; } }
       return best;
     };
     const y0 = anchorAt(P[0], ground[0] + 0.1), y1 = anchorAt(P[n - 1], ground[n - 1] + 0.1);
@@ -193,7 +206,7 @@ export function buildBridges(bridges: Bridge[], groundAt: ((x: number, z: number
     }
     if (pin0) deck[0] = y0; // el empalme con el portal debe quedar EXACTO
     if (pin1) deck[n - 1] = y1;
-    prep.push({ br, idx: bIdx, P, n, rail, ped, half, ground, total, deck });
+    prep.push({ br, idx: bIdx, P, n, rail, ped, half, ground, total, deck, rate });
   }
 
   // Calzadas de puente PARALELAS y casi pegadas (una por sentido): misma altura (la mayor, para no enterrar ninguna)
@@ -250,6 +263,23 @@ export function buildBridges(bridges: Bridge[], groundAt: ((x: number, z: number
       }
     });
     prep.forEach((p, ii) => { p.half += grow[ii]; });
+  }
+
+  // rampa de aproximación en los extremos huérfanos: el tablero desciende (≤ pendiente máx.) hasta el terreno
+  for (const p of prep) {
+    if (p.rail) continue;
+    const sd: number[] = [0];
+    for (let i = 1; i < p.n; i++) sd.push(sd[i - 1] + Math.hypot(p.P[i][0] - p.P[i - 1][0], p.P[i][1] - p.P[i - 1][1]));
+    const L = sd[p.n - 1];
+    for (const e of [0, p.n - 1]) {
+      if (hasExt(p.P[e])) continue;
+      const target = p.ground[e] + 0.1;
+      if (p.deck[e] - target < 0.3) continue;
+      for (let i = 0; i < p.n; i++) {
+        const d = e === 0 ? sd[i] : L - sd[i];
+        p.deck[i] = Math.max(p.ground[i] + 0.15, Math.min(p.deck[i], target + p.rate * d));
+      }
+    }
   }
 
   for (const pr of prep) {

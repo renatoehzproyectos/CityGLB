@@ -17,6 +17,7 @@ export type DefectType =
   | "calzada-enterrada"
   | "calzada-separada"
   | "puente-escalon"
+  | "puente-en-el-aire"
   | "terreno-estirado"
   | "edificio-ladera"
   | "geometria-invalida"
@@ -39,6 +40,7 @@ export const DEFECT_INFO: Record<DefectType, { label: string; color: number; hin
   "calzada-enterrada": { label: "Calzada enterrada", color: 0xaf52de, hint: "El terreno queda por encima del eje de la calzada" },
   "calzada-separada": { label: "Calzada separada del suelo", color: 0x5ac8fa, hint: "Calzada a más de 1,2 m del terreno (relleno o corte alto)" },
   "puente-escalon": { label: "Puente con escalón/pendiente", color: 0xff6b00, hint: "Tablero con un tramo de más de 15 % de pendiente (escalón en un estribo o rampa irreal)" },
+  "puente-en-el-aire": { label: "Puente que termina en el aire", color: 0xffffff, hint: "Extremo del tablero a más de 1,2 m sobre el suelo y sin calle que lo continúe" },
   "terreno-estirado": { label: "Terreno estirado", color: 0x34c759, hint: "Ladera de más de 50°: la foto satelital se estira" },
   "edificio-ladera": { label: "Edificio en ladera", color: 0xff2d92, hint: "Huella sobre un desnivel grande: puede quedar hundido/volando" },
   "geometria-invalida": { label: "Geometría inválida", color: 0xffffff, hint: "Vértices NaN/infinitos" },
@@ -100,6 +102,7 @@ export function scanDefects(city: CityData, meshes: CityMeshes): Defect[] {
   }
 
   // ---------- puentes: tramos del tablero demasiado empinados (escalones en estribos, rampas irreales) ----------
+  const at = buildSegIndex(profiles);
   const bprof = ((meshes.bridges as THREE.Group | undefined)?.children?.[0]?.userData?.profiles ?? []) as { idx: number; cls: string; P: [number, number][]; deck: number[] }[];
   for (const b of bprof) {
     let worst = 0, wi = -1;
@@ -109,13 +112,18 @@ export function scanDefects(city: CityData, meshes: CityMeshes): Defect[] {
       const g = Math.abs(b.deck[i + 1] - b.deck[i]) / s;
       if (g > worst) { worst = g; wi = i; }
     }
+    const n = b.P.length;
+    for (const e of [0, n - 1]) {
+      const gap = b.deck[e] - (b as unknown as { ground: number[] }).ground[e];
+      const [ex, ez] = b.P[e];
+      if (gap > 1.2 && !at(ex, ez, 6).length) push({ type: "puente-en-el-aire", sev: gap > 3 ? 3 : 2, x: ex, y: b.deck[e], z: ez, detail: `puente #${b.idx} ${b.cls}: el extremo ${e ? "final" : "inicial"} queda ${gap.toFixed(1)} m sobre el suelo sin calle que lo continúe` });
+    }
     if (worst > 0.15) push({ type: "puente-escalon", sev: worst > 0.4 ? 3 : worst > 0.25 ? 2 : 1, x: b.P[wi][0], y: b.deck[wi], z: b.P[wi][1], detail: `puente #${b.idx} ${b.cls}: tramo de ${Math.round(worst * 100)}% (${Math.abs(b.deck[wi + 1] - b.deck[wi]).toFixed(1)} m de desnivel)` });
   }
 
   // ---------- taludes (faldones) que quedan encima de la calzada de otra calle ----------
   const skirts = meshes.group.getObjectByName("road_skirts") as THREE.Mesh | undefined;
   if (skirts?.geometry && profiles.length) {
-    const at = buildSegIndex(profiles);
     const pos = skirts.geometry.getAttribute("position");
     const ix = skirts.geometry.getIndex();
     const tri = ix ? ix.count / 3 : 0;
