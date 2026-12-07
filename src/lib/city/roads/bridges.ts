@@ -265,6 +265,20 @@ export function buildBridges(bridges: Bridge[], groundAt: ((x: number, z: number
     prep.forEach((p, ii) => { p.half += grow[ii]; });
   }
 
+  // Continuidad del tablero: los extremos quedan fijados a la cota de la calle/estribo vecino, pero el punto SIGUIENTE
+  // conservaba su cota alta y entre ambos había un escalón (tramos de 30-160 %). Se limita la pendiente entre puntos
+  // consecutivos desde los extremos hacia dentro (sin dejar el tablero bajo el terreno).
+  for (const p of prep) {
+    if (p.rail || p.n < 3) continue;
+    const ds: number[] = [];
+    for (let i = 0; i < p.n - 1; i++) ds.push(Math.max(0.5, Math.hypot(p.P[i + 1][0] - p.P[i][0], p.P[i + 1][1] - p.P[i][1])));
+    for (let it = 0; it < 6; it++) {
+      for (let i = 1; i < p.n - 1; i++) { const m = p.rate * ds[i - 1]; p.deck[i] = Math.min(p.deck[i - 1] + m, Math.max(p.deck[i - 1] - m, p.deck[i])); }
+      for (let i = p.n - 2; i >= 1; i--) { const m = p.rate * ds[i]; p.deck[i] = Math.min(p.deck[i + 1] + m, Math.max(p.deck[i + 1] - m, p.deck[i])); }
+      for (let i = 1; i < p.n - 1; i++) p.deck[i] = Math.max(p.deck[i], p.ground[i] + 0.15);
+    }
+  }
+
   // rampa de aproximación en los extremos huérfanos: el tablero desciende (≤ pendiente máx.) hasta el terreno
   for (const p of prep) {
     if (p.rail) continue;

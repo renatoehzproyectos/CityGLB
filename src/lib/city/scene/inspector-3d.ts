@@ -15,6 +15,8 @@ export type Inspector3D = {
   markCenter: () => Defect | null;
   /** fotografía cada defecto desde 2 ángulos y devuelve UNA imagen (PNG) con etiquetas */
   captureSheet: (list: Defect[], title: string) => Promise<Blob | null>;
+  /** mide EN LA GPU si cada calle se ve: foto cenital con toda la escena vs. solo las calles sobre fondo magenta */
+  auditRoadVisibility: (n: number, onProgress?: (done: number, total: number) => void) => Promise<Defect[]>;
   /** puntos al azar sobre calzadas (para revisar zonas que ningún chequeo automático marca) */
   randomRoadPoints: (n: number) => Defect[];
   camera: () => { pos: [number, number, number]; target: [number, number, number] };
@@ -146,6 +148,72 @@ export function createInspector3D(
     return new Promise((res) => cv.toBlob((b) => res(b), "image/jpeg", 0.88));
   };
 
+  const auditRoadVisibility = async (n: number, onProgress?: (d: number, t: number) => void): Promise<Defect[]> => {
+    const out: Defect[] = [];
+    if (!profiles.length) return out;
+    const RT = 16;
+    const rt = new THREE.WebGLRenderTarget(RT, RT);
+    const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 400);
+    cam.up.set(0, 0, -1);
+    const buf = new Uint8Array(RT * RT * 4);
+    const keep = new Set<ThreeNS.Object3D>();
+    for (const o of meshes.group.children) {
+      if (o.name === "road_ribbons" || o.name === "bridges") keep.add(o);
+    }
+    const read = () => {
+      renderer.readRenderTargetPixels(rt, 0, 0, RT, RT, buf);
+      let r = 0, g = 0, b = 0;
+      for (const dx of [-1, 0]) for (const dy of [-1, 0]) { const k = ((RT / 2 + dy) * RT + (RT / 2 + dx)) * 4; r += buf[k]; g += buf[k + 1]; b += buf[k + 2]; }
+      return [r / 4, g / 4, b / 4] as const;
+    };
+    const wasInst = inst?.visible ?? false;
+    const prevBg = scene.background, prevFog = scene.fog;
+    const total = Math.min(n, 400);
+    try {
+      for (let s = 0; s < total; s++) {
+        const pr = profiles[Math.floor(Math.random() * profiles.length)];
+        if (pr.pts.length < 2 || pr.width < 3) continue;
+        const k = Math.floor(Math.random() * (pr.pts.length - 1));
+        const t = Math.random();
+        const ax = pr.pts[k][0], az = pr.pts[k][1], bx = pr.pts[k + 1][0], bz = pr.pts[k + 1][1];
+        const l = Math.hypot(bx - ax, bz - az) || 1, nx = -(bz - az) / l, nz = (bx - ax) / l;
+        const off = (Math.random() * 1.6 - 0.8) * (pr.width / 2);
+        const x = ax + (bx - ax) * t + nx * off, z = az + (bz - az) * t + nz * off;
+        const y = pr.y[k] + (pr.y[k + 1] - pr.y[k]) * t;
+        cam.position.set(x, y + 60, z);
+        cam.lookAt(x, y, z);
+        cam.updateMatrixWorld();
+        if (inst) inst.visible = false;
+        renderer.setRenderTarget(rt);
+        renderer.render(scene, cam);
+        const A = read();
+        // pasada B: solo las calles, fondo magenta
+        const hidden: ThreeNS.Object3D[] = [];
+        for (const o of scene.children) if (o.visible && !keep.has(o) && o !== meshes.group && !(o as ThreeNS.Light).isLight) { o.visible = false; hidden.push(o); }
+        const hiddenIn: ThreeNS.Object3D[] = [];
+        for (const o of meshes.group.children) if (o.visible && !keep.has(o)) { o.visible = false; hiddenIn.push(o); }
+        scene.background = new THREE.Color(1, 0, 1); scene.fog = null;
+        renderer.render(scene, cam);
+        const B = read();
+        for (const o of hidden) o.visible = true;
+        for (const o of hiddenIn) o.visible = true;
+        scene.background = prevBg; scene.fog = prevFog;
+        const gap = B[0] > 200 && B[1] < 70 && B[2] > 200;
+        const diff = Math.hypot(A[0] - B[0], A[1] - B[1], A[2] - B[2]);
+        const label = `${pr.cls} ancho=${pr.width.toFixed(1)} · con escena RGB(${A.map(Math.round)}) · solo calles RGB(${B.map(Math.round)})`;
+        if (gap) out.push({ type: "calzada-sin-superficie", sev: 3, x, y, z, detail: `sin geometría de calzada en este punto · ${label}` });
+        else if (diff > 100) out.push({ type: "calzada-tapada", sev: 3, x, y, z, detail: `otro objeto cubre la calle · ${label}` });
+        if (s % 12 === 0) { onProgress?.(s, total); await new Promise((res) => setTimeout(res, 0)); }
+      }
+    } finally {
+      renderer.setRenderTarget(null);
+      rt.dispose();
+      scene.background = prevBg; scene.fog = prevFog;
+      if (inst) inst.visible = wasInst;
+    }
+    return out;
+  };
+
   const randomRoadPoints = (n: number): Defect[] => {
     const out: Defect[] = [];
     const roads = profiles.filter((p) => p.width >= 5 && p.pts.length > 1);
@@ -160,6 +228,7 @@ export function createInspector3D(
 
   return {
     captureSheet,
+    auditRoadVisibility,
     randomRoadPoints,
     scan: () => scanDefects(city, meshes),
     show,

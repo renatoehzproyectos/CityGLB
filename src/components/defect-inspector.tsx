@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Bug, Camera, Crosshair, Copy, ChevronRight, Shuffle, X } from "lucide-react";
+import { Bug, Camera, Crosshair, Copy, ChevronRight, ScanEye, Shuffle, X } from "lucide-react";
 import { toast } from "sonner";
 import { DEFECT_INFO, defectReportLines, defectTotals, type Defect, type DefectType } from "@/lib/city/scene/defect-scan";
 import type { Inspector3D } from "@/lib/city/scene/inspector-3d";
@@ -104,8 +104,9 @@ export function DefectInspector({ getInspector }: Props) {
   const pool = useMemo(() => {
     const groups = new Map<DefectType, Defect[]>();
     for (const d of defects.filter((x) => x.sev >= 2)) (groups.get(d.type) ?? groups.set(d.type, []).get(d.type)!).push(d);
-    const lists = [...groups.values()].map((l) => l.sort((a, b) => b.sev - a.sev));
+    const lists = [...groups.values()].map((l) => l.sort((a, b) => b.sev - a.sev).slice(0, 6)); // máx. 6 por tipo: hojas variadas
     const out: Defect[] = [...manual];
+    for (const t of ["calzada-sin-superficie", "calzada-tapada"] as DefectType[]) { const l = groups.get(t); if (l) { out.push(...l.slice(0, 5)); groups.delete(t); lists.length = 0; for (const g of groups.values()) lists.push(g.sort((a, b) => b.sev - a.sev).slice(0, 6)); } }
     for (let i = 0; lists.some((l) => i < l.length); i++) for (const l of lists) if (i < l.length) out.push(l[i]);
     return out;
   }, [defects, manual]);
@@ -114,6 +115,22 @@ export function DefectInspector({ getInspector }: Props) {
     const i = sheetIdx % sheets;
     void sheet(pool.slice(i * PER_SHEET, (i + 1) * PER_SHEET), `CityGLB · hoja de defectos ${i + 1}/${sheets} (izq: a pie de calle · der: cenital · cruz amarilla = punto)`, `cityglb-hoja-${i + 1}.jpg`);
     setSheetIdx(i + 1);
+  };
+  const verify = async () => {
+    const ins = getInspector();
+    if (!ins) return;
+    setBusy(true);
+    toast("Midiendo en la GPU si las calles se ven… (unos segundos)", { duration: 3000 });
+    try {
+      const found = await ins.auditRoadVisibility(300, (d, t) => toast.message(`Verificando calles ${d}/${t}`, { id: "roadaudit", duration: 1500 }));
+      const next = defects.concat(found);
+      setDefects(next);
+      const types = new Set(shown);
+      for (const f of found) types.add(f.type);
+      setShown(types);
+      getInspector()?.show(next.concat(manual).filter((d) => types.has(d.type)));
+      toast[found.length ? "warning" : "success"](found.length ? `${found.length} puntos de calle NO se ven (de 300 medidos). Pulsa Hoja para verlos.` : "Las 300 muestras de calle se ven correctamente.", { duration: 6000 });
+    } finally { setBusy(false); }
   };
   const takeSweep = () => {
     const l = getInspector()?.randomRoadPoints(PER_SHEET) ?? [];
@@ -177,6 +194,7 @@ export function DefectInspector({ getInspector }: Props) {
             </div>
             <div className="mt-1.5 grid grid-cols-2 gap-1.5">
               <button type="button" disabled={busy || !pool.length} onClick={takeSheet} className="flex items-center justify-center gap-1 rounded-md border border-primary/50 px-2 py-1.5 hover:bg-surface-2 disabled:opacity-40"><Camera className="size-3" />Hoja {((sheetIdx % sheets) + 1)}/{sheets}</button>
+              <button type="button" disabled={busy} onClick={() => void verify()} className="col-span-2 flex items-center justify-center gap-1 rounded-md border border-primary/50 px-2 py-1.5 hover:bg-surface-2 disabled:opacity-40"><ScanEye className="size-3" />Verificar que las calles se ven (GPU)</button>
               <button type="button" disabled={busy} onClick={takeSweep} className="flex items-center justify-center gap-1 rounded-md border border-border px-2 py-1.5 hover:bg-surface-2 disabled:opacity-40"><Shuffle className="size-3" />Barrido</button>
             </div>
             <p className="mt-2 text-[10px] text-subtle">«Hoja» descarga UNA imagen con fotos de los defectos (desde la calle y desde arriba). «Barrido» fotografía calles al azar. Sube la imagen al chat para que yo la vea.</p>

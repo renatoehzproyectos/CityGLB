@@ -17,6 +17,8 @@ export type DefectType =
   | "calzada-enterrada"
   | "calzada-separada"
   | "puente-escalon"
+  | "calzada-sin-superficie"
+  | "calzada-tapada"
   | "puente-en-el-aire"
   | "terreno-estirado"
   | "edificio-ladera"
@@ -41,6 +43,8 @@ export const DEFECT_INFO: Record<DefectType, { label: string; color: number; hin
   "calzada-separada": { label: "Calzada separada del suelo", color: 0x5ac8fa, hint: "Calzada a más de 1,2 m del terreno (relleno o corte alto)" },
   "puente-escalon": { label: "Puente con escalón/pendiente", color: 0xff6b00, hint: "Tablero con un tramo de más de 15 % de pendiente (escalón en un estribo o rampa irreal)" },
   "puente-en-el-aire": { label: "Puente que termina en el aire", color: 0xffffff, hint: "Extremo del tablero a más de 1,2 m sobre el suelo y sin calle que lo continúe" },
+  "calzada-sin-superficie": { label: "Calle SIN superficie (invisible)", color: 0xff00ff, hint: "Medido en la GPU: en este punto de la calle no se dibuja ningún asfalto/pavimento" },
+  "calzada-tapada": { label: "Calle tapada por otro objeto", color: 0x00ffff, hint: "Medido en la GPU: sobre la calle se dibuja otra cosa (terreno, talud, edificio…)" },
   "terreno-estirado": { label: "Terreno estirado", color: 0x34c759, hint: "Ladera de más de 50°: la foto satelital se estira" },
   "edificio-ladera": { label: "Edificio en ladera", color: 0xff2d92, hint: "Huella sobre un desnivel grande: puede quedar hundido/volando" },
   "geometria-invalida": { label: "Geometría inválida", color: 0xffffff, hint: "Vértices NaN/infinitos" },

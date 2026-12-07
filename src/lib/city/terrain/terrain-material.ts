@@ -48,14 +48,20 @@ float sbN(vec3 p){
     float n = nx * w3.x + ny * w3.y + nz * w3.z;
     float strata = 0.5 + 0.5 * sin(vSbP.y * 2.1 + n * 4.0);              // vetas horizontales sutiles
     float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-    vec3 soil = vec3(0.45, 0.37, 0.28), rock = vec3(0.52, 0.47, 0.41);
+    vec3 soil = vec3(0.54, 0.44, 0.33), rock = vec3(0.60, 0.54, 0.47);
     vec3 base = mix(soil, rock, smoothstep(0.35, 0.8, steep) * (0.6 + 0.4 * n));
     // Caras casi verticales (muros de contención / cortes de ladera): hormigón con juntas de encofrado.
     float wall = smoothstep(0.45, 0.12, up);
     float form = smoothstep(0.02, 0.0, abs(fract(vSbP.y * 0.62) - 0.5) - 0.485);
     vec3 conc = vec3(0.60, 0.58, 0.54) * (0.85 + 0.3 * n) * (1.0 - 0.18 * form);
     base = mix(base, conc, wall * 0.75);
-    base *= 0.62 + 0.55 * n + 0.12 * strata;
+    // Detalle fino y estrías de erosión (de cerca): sin esto la ladera es una mancha lisa y oscura.
+    float dfar = 1.0 - smoothstep(70.0, 230.0, length(vViewPosition));
+    float gully = sbN(vec3(vSbP.x * 0.9 + vSbP.z * 0.9, vSbP.y * 0.07, vSbP.x * 0.35 - vSbP.z * 0.35));
+    float chip = 0.6 * sbN(vSbP * 6.5) + 0.4 * sbN(vSbP * 21.0);
+    base *= 1.0 - 0.32 * smoothstep(0.52, 0.80, gully) * dfar;          // cárcavas / surcos de escorrentía
+    base *= 1.0 + (smoothstep(0.25, 0.75, chip) - 0.5) * 0.55 * dfar;   // grava y lascas
+    base *= 0.84 + 0.62 * n + 0.14 * strata;
     base *= 0.6 + 0.8 * lum;                                              // conserva la luminosidad de la foto
     base = mix(base, base * diffuseColor.rgb * 1.8, 0.2);                // y algo de su tono
     diffuseColor.rgb = mix(diffuseColor.rgb, base, steep * 0.97);
@@ -69,6 +75,6 @@ float sbN(vec3 p){
 totalEmissiveRadiance *= (1.0 - sbSteep * 0.97);`,
       );
   };
-  mat.customProgramCacheKey = () => "slope-blend-v3";
+  mat.customProgramCacheKey = () => "slope-blend-v4";
   mat.needsUpdate = true;
 }
