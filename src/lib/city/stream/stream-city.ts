@@ -19,23 +19,35 @@ export function startCityStream(
   onMeshes: (m: CityMeshes) => void,
 ) {
   const live = new Map<string, CityMeshes>();
+  // Datos ya descargados (LRU): volver a una zona no repite las peticiones.
+  const cache = new Map<string, CityData>();
+  const MAX_CACHED = 40;
 
   const manager = new TileManager<CityMeshes>({
     radii: [600, 600, 600], // de momento solo el nivel cercano
     concurrency: 1, // no saturar los servidores de datos
     load: async (id, _lod, signal) => {
-      const bbox = tileBBox(id);
-      const size = bboxSizeMeters(bbox);
-      const [data, land] = await Promise.all([
-        fetchCityTiled(
-          (tile) => fetchOvertureLayerFn({ data: { ...bbox, placeName: tileKey(id), layer: "tile", tile } }) as Promise<CityData>,
-          Math.max(size.width, size.depth),
-        ),
-        fetchLandLayersFn({ data: bbox }),
-      ]);
+      const key = tileKey(id);
+      let data = cache.get(key);
+      if (!data) {
+        const bbox = tileBBox(id);
+        const size = bboxSizeMeters(bbox);
+        const [city, land] = await Promise.all([
+          fetchCityTiled(
+            (tile) => fetchOvertureLayerFn({ data: { ...bbox, placeName: key, layer: "tile", tile } }) as Promise<CityData>,
+            Math.max(size.width, size.depth),
+          ),
+          fetchLandLayersFn({ data: bbox }),
+        ]);
+        attachLandData(city, land);
+        data = city;
+      }
+      // reinsertar la marca como la más reciente
+      cache.delete(key);
+      cache.set(key, data);
+      if (cache.size > MAX_CACHED) cache.delete(cache.keys().next().value as string);
       signal.throwIfAborted();
-      attachLandData(data, land);
-      const meshes = await buildCityMeshes(data, { ...options, onProgress: undefined, satMaxPx: 2048 });
+      const meshes = await buildCityMeshes(structuredClone(data), { ...options, uniformWater: true, onProgress: undefined, satMaxPx: 2048 });
       if (signal.aborted) {
         disposeCityMeshes(meshes);
         signal.throwIfAborted();

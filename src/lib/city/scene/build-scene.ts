@@ -218,7 +218,7 @@ export async function buildCityMeshes(
   if (data.water?.length) {
     try {
       onProgress?.(0.9, "Building water…");
-      const w = buildWaterMesh(data.water, data.extent, groundAt ?? (() => 0), roofSampler);
+      const w = buildWaterMesh(data.water, data.extent, groundAt ?? (() => 0), options.uniformWater ? null : roofSampler);
       if (w) {
         waterMesh = w.mesh;
         waterBodies = w.count;

@@ -36,11 +36,11 @@ export function applyAsphaltDetail(mat: THREE.MeshStandardMaterial): void {
   float near = 1.0 - smoothstep(45.0, 190.0, dist);   // detalle fino: solo de cerca (evita parpadeo lejano)
   float macro = asN(w * 0.045) * 0.6 + asN(w * 0.13) * 0.4;
   diffuseColor.rgb *= 0.88 + 0.24 * macro;               // repavimentados / desgaste a gran escala
-  float patch = smoothstep(0.66, 0.675, asN(w * 0.12 + 7.3));
-  diffuseColor.rgb *= 1.0 - 0.16 * patch;                // parches de bacheo
+  float asPatch = smoothstep(0.66, 0.675, asN(w * 0.12 + 7.3));
+  diffuseColor.rgb *= 1.0 - 0.16 * asPatch;                // parches de bacheo
   float stain = smoothstep(0.72, 0.92, asN(w * 0.33 + 11.0));
   diffuseColor.rgb *= 1.0 - 0.28 * stain;                // manchas de aceite y goma
-  asWet = smoothstep(0.76, 0.84, asN(w * 0.09 + 3.0)) * (1.0 - 0.5 * patch);
+  asWet = smoothstep(0.76, 0.84, asN(w * 0.09 + 3.0)) * (1.0 - 0.5 * asPatch);
   diffuseColor.rgb *= 1.0 - 0.22 * asWet;                // charcos: más oscuros
   if (near > 0.01) {
     float cr = asN(w * 1.25 + 3.1) * 0.65 + asN(w * 3.4) * 0.35;
