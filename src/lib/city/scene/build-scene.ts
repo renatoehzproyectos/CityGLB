@@ -56,6 +56,7 @@ export async function buildCityMeshes(
     satellite: wantSatellite,
     hdSatellite: Boolean(realistic?.hdSatellite),
     flatTerrain: Boolean(cfg.FLAT_TERRAIN),
+    satMaxPx: options.satMaxPx,
   });
   const elevPromise = assets.elev;
   const satPromise = assets.sat;
@@ -422,6 +423,14 @@ export async function buildCityMeshes(
 }
 
 export function disposeCityMeshes(meshes: CityMeshes): void {
+  // material.dispose() no libera texturas. Estas son propias de cada escena (satélite y calzadas);
+  // las de fachadas y ventanas están cacheadas y se comparten, así que no se tocan.
+  for (const root of [meshes.terrain, meshes.roads]) {
+    root?.traverse((o) => {
+      const m = (o as THREE.Mesh).material;
+      for (const mat of Array.isArray(m) ? m : m ? [m] : []) (mat as THREE.MeshStandardMaterial).map?.dispose();
+    });
+  }
   meshes.group.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (mesh.geometry) mesh.geometry.dispose();

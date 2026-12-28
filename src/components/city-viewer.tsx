@@ -418,6 +418,16 @@ export function CityViewer({
 
       const timer = new THREE.Timer();
       timer.connect(document);
+      // Streaming experimental (?stream=1): las teselas siguen al punto que mira la cámara orbital.
+      let stream: { update: (t: number) => void; dispose: () => void } | undefined;
+      if (new URLSearchParams(window.location.search).has("stream")) {
+        const { startCityStream } = await import("@/lib/city/stream/stream-city");
+        if (!dead) {
+          stream = startCityStream(scene, meshes.group, city.origin, orbit.target, { satellite, realistic: realisticRef.current }, (m) =>
+            m.configureWater?.({ sun: dir.position.clone().normalize(), sky: skyTex, atmosphere }),
+          );
+        }
+      }
       let raf = 0;
       let last = performance.now();
       const loop = () => {
@@ -457,6 +467,7 @@ export function CityViewer({
           if (Math.abs(nn - camera.near) > camera.near * 0.15) { camera.near = nn; camera.updateProjectionMatrix(); }
         }
         meshes.update?.(timer.getElapsed());
+        stream?.update(timer.getElapsed());
         renderer.render(scene, camera);
       };
       loop();
@@ -476,6 +487,7 @@ export function CityViewer({
         skyGeo.dispose();
         skyMat.dispose();
         skyTex.dispose();
+        stream?.dispose();
         disposeCityMeshes(meshes);
         renderer.dispose();
         renderer.forceContextLoss();
@@ -529,6 +541,7 @@ export function CityViewer({
         skyGeo.dispose();
         skyMat.dispose();
         skyTex.dispose();
+        stream?.dispose();
         disposeCityMeshes(meshes);
         renderer.dispose();
         renderer.forceContextLoss();

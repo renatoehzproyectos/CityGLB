@@ -63,6 +63,8 @@ export type SceneDebug = {
 };
 
 export type BuildSceneOptions = {
+  /** Lado máximo (px) de la textura satelital; las teselas usan menos que la escena completa. */
+  satMaxPx?: number;
   /** Drape Esri World Imagery (no API key) onto the terrain. */
   satellite?: boolean;
   /** Modo realista: satélite HD y cielo. */

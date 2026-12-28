@@ -2,7 +2,7 @@ import type { BBox } from "../core/types";
 import { fetchHeightGrid, type HeightGrid } from "../terrain/elevation";
 import { buildSatelliteCanvas, satelliteMaxPx } from "./satellite";
 
-export type AssetOpts = { satellite: boolean; hdSatellite: boolean; flatTerrain: boolean };
+export type AssetOpts = { satellite: boolean; hdSatellite: boolean; flatTerrain: boolean; satMaxPx?: number };
 export type CityAssets = {
   elev: Promise<HeightGrid | null>;
   sat: Promise<HTMLCanvasElement | null>;
@@ -45,7 +45,7 @@ export function getCityAssets(bbox: BBox, opts: AssetOpts): CityAssets {
 
   const sat =
     o.satellite
-      ? buildSatelliteCanvas(bbox, { maxPx: satelliteMaxPx(), zoomCap: 20 }).catch((e) => {
+      ? buildSatelliteCanvas(bbox, { maxPx: o.satMaxPx ?? satelliteMaxPx(), zoomCap: 20 }).catch((e) => {
           console.warn("Satellite texture failed", e);
           return null;
         })
